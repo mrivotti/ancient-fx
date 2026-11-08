@@ -46,6 +46,10 @@ DelayReverbEditor::DelayReverbEditor (DelayReverbProcessor& p)
     if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (p.apvts.getParameter ("preset")))
         presetCombo.addItemList (choice->choices, 1);
 
+    // The attachment ran before the items existed, so select the current preset now.
+    presetCombo.setSelectedItemIndex (juce::roundToInt (p.apvts.getRawParameterValue ("preset")->load()),
+                                      juce::dontSendNotification);
+
     presetCombo.setColour (juce::ComboBox::backgroundColourId, backgroundColour.brighter (0.05f));
     presetCombo.setColour (juce::ComboBox::textColourId, textColour);
     presetCombo.setColour (juce::ComboBox::outlineColourId, boxOutline);
