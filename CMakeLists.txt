@@ -14,6 +14,13 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(JUCE)
 
+# AU is macOS-only, so Windows builds get VST3 and Standalone.
+if (APPLE)
+    set(PLUGIN_FORMATS AU VST3 Standalone)
+else()
+    set(PLUGIN_FORMATS VST3 Standalone)
+endif()
+
 juce_add_plugin(AncientFx
     COMPANY_NAME             "FXVST"
     PLUGIN_MANUFACTURER_CODE Fxvs
@@ -24,7 +31,7 @@ juce_add_plugin(AncientFx
     IS_MIDI_EFFECT           FALSE
     EDITOR_WANT_VIEWPORT     FALSE
     PLUGIN_NAME              "AncientFx"
-    FORMATS                  AU VST3 Standalone
+    FORMATS                  ${PLUGIN_FORMATS}
     PRODUCT_NAME             "AncientFx")
 
 target_sources(AncientFx PRIVATE
