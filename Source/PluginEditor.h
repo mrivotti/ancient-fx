@@ -17,7 +17,6 @@ private:
     ui::AncientLookAndFeel ancientLook;
 
     ui::GlitchTitle titleBox;
-    ui::Box presetBox;          // background for the preset row
     juce::Label presetLabel;
     juce::ComboBox presetCombo;
     juce::AudioProcessorValueTreeState::ComboBoxAttachment presetAttachment;

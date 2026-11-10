@@ -5,7 +5,6 @@ using namespace ui;
 DelayReverbEditor::DelayReverbEditor (DelayReverbProcessor& p)
     : AudioProcessorEditor (&p),
       titleBox ("ANCIENT FX"),
-      presetBox ("", phosphorColour),
       presetAttachment (p.apvts, "preset", presetCombo),
       intensityPage (p.apvts,
                      "INTENSITY",
@@ -75,9 +74,8 @@ DelayReverbEditor::DelayReverbEditor (DelayReverbProcessor& p)
     presetLabel.setColour (juce::Label::textColourId, phosphorColour);
 
     addAndMakeVisible (titleBox);
-    addAndMakeVisible (presetBox);
-    presetBox.addAndMakeVisible (presetLabel);   // labels sit inside the preset box
-    presetBox.addAndMakeVisible (presetCombo);
+    addAndMakeVisible (presetLabel);
+    addAndMakeVisible (presetCombo);
     addAndMakeVisible (intensityPage);
     addAndMakeVisible (mainPage);
     addAndMakeVisible (glitchPage);
@@ -110,12 +108,10 @@ void DelayReverbEditor::resized()
     titleBox.setBounds (topRow.removeFromLeft (juce::jmin (420, topRow.getWidth() / 2)));
     topRow.removeFromLeft (gap);
 
-    presetBox.setBounds (topRow);
-    // The label and dropdown are children of presetBox, so they use its local coordinates.
-    auto inner = presetBox.getLocalBounds().reduced (14, 8);
-    presetLabel.setBounds (inner.removeFromLeft (80));
-    inner.removeFromLeft (8);
-    presetCombo.setBounds (inner.withSizeKeepingCentre (juce::jmin (360, inner.getWidth()), inner.getHeight()));
+    // "PRESET" label, then the dropdown, sitting directly on the background.
+    presetCombo.setBounds (topRow.removeFromRight (300).reduced (0, 9));
+    topRow.removeFromRight (10);
+    presetLabel.setBounds (topRow.removeFromRight (90));
 
     area.removeFromTop (gap);
 
