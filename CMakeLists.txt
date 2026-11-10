@@ -46,5 +46,11 @@ target_link_libraries(AncientFx PRIVATE
     juce::juce_gui_basics
     PUBLIC
     juce::juce_recommended_config_flags
-    juce::juce_recommended_lto_flags
     juce::juce_recommended_warning_flags)
+
+# Link-time optimisation makes the final link much slower. It is off by default
+# for quick builds; turn it on for a release build with -DAF_LTO=ON.
+option (AF_LTO "Enable link-time optimisation (slower link)" OFF)
+if (AF_LTO)
+    target_link_libraries (AncientFx PUBLIC juce::juce_recommended_lto_flags)
+endif()

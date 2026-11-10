@@ -3,7 +3,7 @@
 
 // Fields: name, dark, delayMs, feedback, echoMix, pingPong, pitchSemis, toneHz,
 //         roomSize, damping, reverbWet, cloudDensity, grainPitches
-const std::array<PresetInfo, 8> DelayReverbProcessor::presets { {
+const std::array<PresetInfo, 16> DelayReverbProcessor::presets { {
     // Bright
     { "Angel Choir",   false, 420.0f,  0.75f, 0.60f, false, +12.0f, 3500.0f, 0.90f, 0.10f, 0.70f, 0.50f, { 12, 19, 24, 31 } },
     { "Glass Ping",    false, 240.0f,  0.60f, 0.80f, true,   0.0f,  5000.0f, 0.50f, 0.20f, 0.30f, 0.00f, {  0,  0,  0,  0 } },
@@ -14,7 +14,32 @@ const std::array<PresetInfo, 8> DelayReverbProcessor::presets { {
     { "Basement Fog",  true,  900.0f,  0.80f, 0.70f, false,   0.0f,  700.0f, 0.50f, 0.95f, 0.70f, 0.50f, { -12, -19, -24, 0 } },
     { "Midnight Tape", true,  320.0f,  0.70f, 0.60f, true,   -5.0f, 1500.0f, 0.65f, 0.70f, 0.40f, 0.20f, {  0, -12, -5, -7 } },
     { "Undertow",      true,  1300.0f, 0.90f, 0.80f, false, -12.0f,  600.0f, 0.98f, 0.90f, 0.90f, 1.00f, { -12, -17, -24, -29 } },
+    // Underwater
+    { "Coral Reef",    false, 310.0f,  0.72f, 0.55f, true,  +7.0f, 4500.0f, 0.85f, 0.35f, 0.65f, 0.60f, {  7, 12, 14, 19 } },
+    { "Sunken Bell",   true,  700.0f,  0.85f, 0.60f, false, -3.0f,  800.0f, 0.95f, 0.80f, 0.85f, 0.30f, { -12, -5, 0, 7 } },
+    { "Bubble Drift",  false, 180.0f,  0.55f, 0.70f, true,   0.0f, 6000.0f, 0.60f, 0.40f, 0.45f, 1.00f, { 12, 19, 24, 31 } },
+    { "Abyss Drone",   true,  1500.0f, 0.92f, 0.75f, false, -12.0f,  500.0f, 0.98f, 0.92f, 0.95f, 0.80f, { -24, -19, -12, -29 } },
+    // Neon and glitch-era
+    { "Neon Rain",     false, 260.0f,  0.65f, 0.60f, true,   0.0f, 7000.0f, 0.70f, 0.20f, 0.50f, 0.40f, {  0, 12, 19, 24 } },
+    { "Solar Flare",   false, 500.0f,  0.80f, 0.55f, false, +12.0f, 5000.0f, 0.98f, 0.10f, 0.85f, 0.90f, { 12, 19, 24, 36 } },
+    { "Dust Radio",    true,  220.0f,  0.50f, 0.80f, false,  -2.0f, 1100.0f, 0.40f, 0.90f, 0.35f, 0.60f, { -7, -12, 0, 5 } },
+    // Ancient
+    { "Ruins",         true,  1000.0f, 0.88f, 0.65f, true,  -7.0f,  700.0f, 0.90f, 0.85f, 0.80f, 0.70f, { -7, -12, -19, -24 } },
 } };
+
+namespace
+{
+    // Note lengths in beats for each Division choice: 1/16, 1/8 dotted, 1/8, 1/4, 1/2, 1 bar.
+    constexpr float divisionBeats[] = { 0.25f, 0.75f, 0.5f, 1.0f, 2.0f, 4.0f };
+
+    // Rhythm gate patterns: 16 sixteenth-note steps per bar, 1 = gate open.
+    constexpr int rhythmPatterns[4][16] = {
+        { 1,0,0,0, 1,0,0,0, 1,0,0,0, 1,0,0,0 },   // Pump: a pulse on every beat
+        { 0,0,1,0, 0,0,1,0, 0,0,1,0, 0,0,1,0 },   // Offbeat: a pulse on each "and"
+        { 1,1,0,1, 1,0,1,1, 1,1,0,1, 0,1,1,1 },   // Stutter: restless and broken
+        { 1,0,0,1, 0,0,1,0, 0,1,0,0, 1,0,0,1 },   // Syncopated
+    };
+}
 
 DelayReverbProcessor::DelayReverbProcessor()
     : AudioProcessor (BusesProperties()
@@ -47,6 +72,13 @@ DelayReverbProcessor::DelayReverbProcessor()
     params.spread      = raw ("spread");
     params.bounce      = raw ("bounce");
     params.autoPan     = raw ("autoPan");
+    params.stereo      = raw ("stereo");
+
+    params.tempoSync   = raw ("tempoSync");
+    params.division    = raw ("division");
+    params.reverseAmt  = raw ("revAmt");
+    params.rhythmDepth   = raw ("rhythmDepth");
+    params.rhythmPattern = raw ("rhythmPattern");
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout DelayReverbProcessor::createParameterLayout()
@@ -74,6 +106,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout DelayReverbProcessor::create
     addFloat ("intensity", "Intensity", 0.75f);
     addFloat ("glitch",    "Glitch",    0.30f);
     addFloat ("mix",       "Mix",       1.00f);
+    addFloat ("stereo",    "Stereo",    1.00f);
 
     // Intensity section: multipliers on what the preset defines
     addFloat ("feedbackAmt", "Feedback",   1.00f);
@@ -83,6 +116,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout DelayReverbProcessor::create
     addFloat ("cloudAmt",    "Cloud",      1.00f);
     addFloat ("driftAmt",    "Drift",      0.50f);
     addFloat ("grainSize",   "Grain Size", 0.50f);
+    addFloat ("revAmt",      "Reverse",    0.00f);
     addFloat ("width",       "Width",      1.00f, 2.0f); // 0 = mono, 1 = normal, 2 = wide
 
     // Glitch section
@@ -90,11 +124,26 @@ juce::AudioProcessorValueTreeState::ParameterLayout DelayReverbProcessor::create
     addFloat ("gateAmt",    "Gate",           1.00f);
     addFloat ("crushAmt",   "Crush",          1.00f);
     addFloat ("stutterLen", "Stutter Length", 0.50f);
+    addFloat ("rhythmDepth", "Rhythm", 0.00f);
+    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { "rhythmPattern", 1 },
+                                                             "Rhythm Pattern",
+                                                             juce::NormalisableRange<float> (0.0f, 3.0f, 1.0f),
+                                                             0.0f));
 
     // Stereo section
     addFloat ("spread",  "Spread",   0.00f);
     addFloat ("bounce",  "Bounce",   1.00f);
     addFloat ("autoPan", "Auto-Pan", 0.00f);
+
+    // Tempo section
+    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { "tempoSync", 1 },
+                                                             "Tempo Sync",
+                                                             juce::NormalisableRange<float> (0.0f, 1.0f, 1.0f),
+                                                             0.0f));
+    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { "division", 1 },
+                                                             "Division",
+                                                             juce::NormalisableRange<float> (0.0f, 5.0f, 1.0f),
+                                                             2.0f));
 
     layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "freeze", 1 },
                                                             "Freeze",
@@ -137,6 +186,9 @@ void DelayReverbProcessor::prepareToPlay (double sampleRate, int /*samplesPerBlo
     grainCountdown = 0;
     lfoPhase = 0.0f;
     panPhase = 0.0f;
+    revPhase = { 0.0f, 0.0f };
+    freeRunBeats = 0.0;
+    rhythmGain = 1.0f;
 
     stutterRemaining = 0;
     stutterOffset = 0;
@@ -163,12 +215,14 @@ void DelayReverbProcessor::prepareToPlay (double sampleRate, int /*samplesPerBlo
     mixSmooth.reset (sampleRate, 0.03);
     widthSmooth.reset (sampleRate, 0.03);
     inputSmooth.reset (sampleRate, 0.03);
+    reverseSmooth.reset (sampleRate, 0.03);
+    reverseSmooth.setCurrentAndTargetValue (0.0f);
     spreadSmooth.reset (sampleRate, 0.05);
     bounceSmooth.reset (sampleRate, 0.03);
     panDepthSmooth.reset (sampleRate, 0.05);
-    spreadSmooth.setCurrentAndTargetValue (params.spread->load());
+    spreadSmooth.setCurrentAndTargetValue (0.0f);
     bounceSmooth.setCurrentAndTargetValue (0.0f);
-    panDepthSmooth.setCurrentAndTargetValue (params.autoPan->load());
+    panDepthSmooth.setCurrentAndTargetValue (0.0f);
     delaySmooth.reset (sampleRate, 0.1);     // gliding delay time, like tape
 
     feedbackSmooth.setCurrentAndTargetValue (0.0f);
@@ -312,15 +366,51 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     echoMixSmooth.setTargetValue (preset.echoMix * intensity * echoAmt);
     cloudLevelSmooth.setTargetValue (0.8f * intensity * cloudAmt);
     inputSmooth.setTargetValue (freeze ? 0.0f : 1.0f);
+    reverseSmooth.setTargetValue (juce::jlimit (0.0f, 1.0f, params.reverseAmt->load()));
 
-    // Stereo section. Bounce only applies to presets that ping-pong.
-    spreadSmooth.setTargetValue (juce::jlimit (0.0f, 1.0f, params.spread->load()));
-    bounceSmooth.setTargetValue (preset.pingPong ? juce::jlimit (0.0f, 1.0f, params.bounce->load()) : 0.0f);
-    panDepthSmooth.setTargetValue (juce::jlimit (0.0f, 1.0f, params.autoPan->load()));
+    // Stereo section. The Stereo macro scales Spread, Bounce and Auto-Pan together.
+    // Bounce only applies to presets that ping-pong.
+    const float stereoMacro = juce::jlimit (0.0f, 1.0f, params.stereo->load());
+    spreadSmooth.setTargetValue (juce::jlimit (0.0f, 1.0f, params.spread->load() * stereoMacro));
+    bounceSmooth.setTargetValue (preset.pingPong ? juce::jlimit (0.0f, 1.0f, params.bounce->load() * stereoMacro) : 0.0f);
+    panDepthSmooth.setTargetValue (juce::jlimit (0.0f, 1.0f, params.autoPan->load() * stereoMacro));
     widthSmooth.setTargetValue (juce::jlimit (0.0f, 2.0f, params.width->load()));
     mixSmooth.setTargetValue (juce::jlimit (0.0f, 1.0f, params.mix->load()));
-    delaySmooth.setTargetValue (juce::jlimit (1.0f, (float) bufferSize - 2.0f,
-                                              preset.delayMs * 0.001f * sr));
+    // Tempo: with Sync on, the echo time is a note length at the host's tempo (120 BPM if the host sends none).
+    double tempo = 120.0;
+    if (auto* playHead = getPlayHead())
+    {
+        if (auto position = playHead->getPosition())
+        {
+            auto hostBpm = position->getBpm();
+            if (hostBpm.hasValue() && *hostBpm > 1.0)
+                tempo = *hostBpm;
+        }
+    }
+
+    // Rhythm gate timing: use the host's song position when available, otherwise run freely.
+    double beatStart = freeRunBeats;
+    if (auto* playHead = getPlayHead())
+    {
+        if (auto position = playHead->getPosition())
+        {
+            auto ppq = position->getPpqPosition();
+            if (ppq.hasValue())
+                beatStart = *ppq;
+        }
+    }
+
+    const double beatsPerSample = tempo / (60.0 * currentSampleRate);
+    freeRunBeats = beatStart + numSamples * beatsPerSample;
+    const int rhythmPattern   = juce::jlimit (0, 3, juce::roundToInt (params.rhythmPattern->load()));
+    const float rhythmDepth   = juce::jlimit (0.0f, 1.0f, params.rhythmDepth->load());
+
+    const bool syncToTempo = params.tempoSync->load() > 0.5f;
+    const int divisionIndex = juce::jlimit (0, 5, juce::roundToInt (params.division->load()));
+    const float syncedDelayMs = divisionBeats[divisionIndex] * 60000.0f / (float) tempo;
+    const float delayMs = syncToTempo ? syncedDelayMs : preset.delayMs;
+
+    delaySmooth.setTargetValue (juce::jlimit (1.0f, (float) bufferSize - 2.0f, delayMs * 0.001f * sr));
 
     // Pitch shift in the feedback path: every repeat climbs (or falls) again.
     const float pitchSemis = preset.pitchSemis * intensity * pitchAmt;
@@ -331,7 +421,9 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
 
     // Generative drift: the room size slowly breathes on two sine LFOs.
     const float twoPi = juce::MathConstants<float>::twoPi;
-    lfoPhase += twoPi * 0.05f * (float) numSamples / sr;
+    // Drift runs at a fixed slow rate, or one cycle per two bars when Tempo Sync is on.
+    const float driftRateHz = syncToTempo ? (float) (tempo / 60.0 / 8.0) : 0.05f;
+    lfoPhase += twoPi * driftRateHz * (float) numSamples / sr;
     while (lfoPhase > twoPi)
         lfoPhase -= twoPi;
 
@@ -364,6 +456,7 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         const float inGain     = inputSmooth.getNextValue();
         const float spreadAmt  = spreadSmooth.getNextValue();
         const float crossAmt   = bounceSmooth.getNextValue();
+        const float revMix     = reverseSmooth.getNextValue();
 
         float dry[2] = { 0.0f, 0.0f };
         for (int ch = 0; ch < numChannels; ++ch)
@@ -457,8 +550,9 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             grainCountdown = juce::jmax (1, juce::roundToInt (interval));
         }
 
-        float echo[2] = { 0.0f, 0.0f };
-        float fb[2]   = { 0.0f, 0.0f };
+        float echo[2]  = { 0.0f, 0.0f };
+        float fb[2]    = { 0.0f, 0.0f };
+        float revOut[2] = { 0.0f, 0.0f };
         for (int ch = 0; ch < numChannels; ++ch)
         {
             // Spread: the right channel's echo time is stretched, so echoes spread across the stereo field.
@@ -475,6 +569,29 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             // Shifter always runs so its buffer stays filled; pitchMix fades it in and out.
             const float shifted = shifters[(size_t) ch].process (echo[ch], phaseStep);
             fb[ch] = echo[ch] * (1.0f - pitchMix) + shifted * pitchMix;
+
+            // Reverse echo: two crossfaded heads play the recent delay window backwards.
+            float& t = revPhase[(size_t) ch];
+            const float window = juce::jmax (1.0f, juce::jmin (chDelay, (float) bufferSize * 0.5f));
+            t += 1.0f;
+            if (t >= window)
+                t -= window;
+
+            float reversed = 0.0f;
+            for (int head = 0; head < 2; ++head)
+            {
+                float u = t + 0.5f * window * (float) head;
+                if (u >= window)
+                    u -= window;
+
+                const float s = std::sin (juce::MathConstants<float>::pi * u / window);
+                int index = (writePos - (int) chDelay - (int) u) % bufferSize;
+                if (index < 0)
+                    index += bufferSize;
+
+                reversed += s * s * delayBuffers[(size_t) ch][(size_t) index];
+            }
+            revOut[ch] = reversed;
         }
 
         // Write feedback (ping-pong crosses channels) through a soft limiter so high feedback stays stable.
@@ -485,8 +602,11 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                                                   : fb[ch];
 
             delayBuffers[(size_t) ch][(size_t) writePos] = dry[ch] * inGain + std::tanh (source * feedback);
+            // Reverse crossfades the echoes between forward and backwards playback.
+            const float echoOut = echo[ch] * (1.0f - revMix) + revOut[ch] * revMix;
+
             channelData[ch][i] = dry[ch] * (1.0f - echoMix)
-                                 + echo[ch] * echoMix
+                                 + echoOut * echoMix
                                  + grainOut[ch] * cloudLevel;
         }
 
@@ -532,9 +652,15 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         const float width     = widthSmooth.getNextValue();
         const float panDepth = panDepthSmooth.getNextValue();
 
+        // Rhythm gate on the wet signal: 16 steps per bar, smoothed so the steps don't click.
+        const double beat = beatStart + i * beatsPerSample;
+        const int step = ((int) std::floor (beat * 4.0)) & 15;
+        const float open = rhythmPatterns[rhythmPattern][step] ? 1.0f : 0.0f;
+        rhythmGain += ((1.0f - rhythmDepth * (1.0f - open)) - rhythmGain) * fastCoeff;
+
         float out[2] = { 0.0f, 0.0f };
         for (int ch = 0; ch < numChannels; ++ch)
-            out[ch] = dryData[ch][i] * (1.0f - wetAmount) + channelData[ch][i] * wetAmount;
+            out[ch] = dryData[ch][i] * (1.0f - wetAmount) + channelData[ch][i] * wetAmount * rhythmGain;
 
         if (numChannels == 2)
         {

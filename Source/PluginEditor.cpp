@@ -4,8 +4,8 @@ using namespace ui;
 
 DelayReverbEditor::DelayReverbEditor (DelayReverbProcessor& p)
     : AudioProcessorEditor (&p),
-      titleBox ("AncientFx", boxColour.brighter (0.15f), 20.0f),
-      presetBox ("", boxColour),
+      titleBox ("ANCIENT FX"),
+      presetBox ("", phosphorColour),
       presetAttachment (p.apvts, "preset", presetCombo),
       intensityPage (p.apvts,
                      "INTENSITY",
@@ -16,32 +16,46 @@ DelayReverbEditor::DelayReverbEditor (DelayReverbProcessor& p)
                        { "reverbAmt",   "Reverb",     accentColour },
                        { "cloudAmt",    "Cloud",      accentColour },
                        { "driftAmt",    "Drift",      accentColour },
-                       { "grainSize",   "Grain Size", accentColour } },
+                       { "grainSize",   "Grain Size", accentColour },
+                       { "revAmt",      "Reverse",    accentColour } },
                      2),
       mainPage (p.apvts,
                 "MAIN",
-                mixColour,
-                { { "intensity", "Intensity", accentColour },
+                phosphorColour,
+                { { "mix",       "Mix",       mixColour, false, true },
+                  { "intensity", "Intensity", accentColour },
                   { "glitch",    "Glitch",    glitchColour },
-                  { "mix",       "Mix",       mixColour } },
-                1),
+                  { "stereo",    "Stereo",    stereoColour },
+                  { "tempoSync", "Sync",      tempoColour, false, false, { "OFF", "ON" } } },
+                1, true),
       glitchPage (p.apvts,
                   "GLITCH",
                   glitchColour,
                   { { "stutterAmt", "Stutter",        glitchColour },
                     { "gateAmt",    "Gate",           glitchColour },
                     { "crushAmt",   "Crush",          glitchColour },
-                    { "stutterLen", "Stutter Length", glitchColour } },
+                    { "stutterLen", "Stutter Length", glitchColour },
+                    { "rhythmDepth", "Rhythm",        glitchColour },
+                    { "rhythmPattern", "Pattern",     glitchColour, false, false,
+                      { "PUMP", "OFFBEAT", "STUTTER", "SYNCOP" } } },
                   2),
       stereoPage (p.apvts,
                   "STEREO",
                   stereoColour,
-                  { { "width",   "Width",   stereoColour },
-                    { "spread",  "Spread",  stereoColour },
-                    { "bounce",  "Bounce",  stereoColour },
+                  { { "width",   "Width",    stereoColour },
+                    { "spread",  "Spread",   stereoColour },
+                    { "bounce",  "Bounce",   stereoColour },
                     { "autoPan", "Auto-Pan", stereoColour } },
-                  2)
+                  2),
+      tempoPage (p.apvts,
+                 "SYNC",
+                 tempoColour,
+                 { { "division", "Division", tempoColour, false, false,
+                     { "1/16", "1/8.", "1/8", "1/4", "1/2", "1 BAR" } } },
+                 1)
 {
+    setLookAndFeel (&ancientLook);
+
     // Preset names come straight from the processor's parameter.
     if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (p.apvts.getParameter ("preset")))
         presetCombo.addItemList (choice->choices, 1);
@@ -50,14 +64,15 @@ DelayReverbEditor::DelayReverbEditor (DelayReverbProcessor& p)
     presetCombo.setSelectedItemIndex (juce::roundToInt (p.apvts.getRawParameterValue ("preset")->load()),
                                       juce::dontSendNotification);
 
-    presetCombo.setColour (juce::ComboBox::backgroundColourId, backgroundColour.brighter (0.05f));
+    presetCombo.setColour (juce::ComboBox::backgroundColourId, boxColour.brighter (0.05f));
     presetCombo.setColour (juce::ComboBox::textColourId, textColour);
-    presetCombo.setColour (juce::ComboBox::outlineColourId, boxOutline);
+    presetCombo.setColour (juce::ComboBox::outlineColourId, boxOutline.brighter (0.2f));
+    presetCombo.setColour (juce::ComboBox::arrowColourId, phosphorColour);
 
-    presetLabel.setText ("Preset", juce::dontSendNotification);
+    presetLabel.setText ("PRESET", juce::dontSendNotification);
     presetLabel.setJustificationType (juce::Justification::centredRight);
-    presetLabel.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-    presetLabel.setColour (juce::Label::textColourId, textColour);
+    presetLabel.setFont (mono (14.0f));
+    presetLabel.setColour (juce::Label::textColourId, phosphorColour);
 
     addAndMakeVisible (titleBox);
     addAndMakeVisible (presetBox);
@@ -67,8 +82,15 @@ DelayReverbEditor::DelayReverbEditor (DelayReverbProcessor& p)
     addAndMakeVisible (mainPage);
     addAndMakeVisible (glitchPage);
     addAndMakeVisible (stereoPage);
+    addAndMakeVisible (tempoPage);
+    addAndMakeVisible (scanlines);
 
-    setSize (1120, 620);
+    setSize (1240, 640);
+}
+
+DelayReverbEditor::~DelayReverbEditor()
+{
+    setLookAndFeel (nullptr);
 }
 
 void DelayReverbEditor::paint (juce::Graphics& g)
@@ -83,13 +105,12 @@ void DelayReverbEditor::resized()
 
     auto area = getLocalBounds().reduced (margin);
 
-    // Title box.
-    titleBox.setBounds (area.removeFromTop (46));
-    area.removeFromTop (gap);
+    // Top row: title on the left, preset dropdown on the right.
+    auto topRow = area.removeFromTop (50);
+    titleBox.setBounds (topRow.removeFromLeft (juce::jmin (420, topRow.getWidth() / 2)));
+    topRow.removeFromLeft (gap);
 
-    // Preset box: label and dropdown inside it.
-    auto presetArea = area.removeFromTop (50);
-    presetBox.setBounds (presetArea);
+    presetBox.setBounds (topRow);
     // The label and dropdown are children of presetBox, so they use its local coordinates.
     auto inner = presetBox.getLocalBounds().reduced (14, 8);
     presetLabel.setBounds (inner.removeFromLeft (80));
@@ -98,18 +119,21 @@ void DelayReverbEditor::resized()
 
     area.removeFromTop (gap);
 
-    // Four sections side by side: Intensity, Main, Glitch, Stereo.
-    const int totalWidth = area.getWidth() - 3 * gap;
-    const int intensityWidth = totalWidth * 3 / 10;
-    const int mainWidth      = totalWidth * 2 / 10;
-    const int glitchWidth    = totalWidth * 3 / 10;
-    const int stereoWidth    = totalWidth - intensityWidth - mainWidth - glitchWidth;
+    // Five sections side by side, sized by weight: Main, Intensity, Glitch, Stereo, Tempo.
+    KnobPage* pages[]   = { &mainPage, &intensityPage, &glitchPage, &stereoPage, &tempoPage };
+    const int weights[] = { 1, 2, 2, 2, 2 }; // Main is half the width of the others
+    const int numPages  = 5;
+    const int totalWeight = 9;
+    const int available = area.getWidth() - (numPages - 1) * gap;
 
-    intensityPage.setBounds (area.removeFromLeft (intensityWidth));
-    area.removeFromLeft (gap);
-    mainPage.setBounds (area.removeFromLeft (mainWidth));
-    area.removeFromLeft (gap);
-    glitchPage.setBounds (area.removeFromLeft (glitchWidth));
-    area.removeFromLeft (gap);
-    stereoPage.setBounds (area.removeFromLeft (stereoWidth));
+    for (int i = 0; i < numPages; ++i)
+    {
+        const int width = (i == numPages - 1) ? area.getWidth() : available * weights[i] / totalWeight;
+        pages[i]->setBounds (area.removeFromLeft (width));
+
+        if (i < numPages - 1)
+            area.removeFromLeft (gap);
+    }
+
+    scanlines.setBounds (getLocalBounds());
 }

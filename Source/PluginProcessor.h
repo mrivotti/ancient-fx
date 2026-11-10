@@ -57,7 +57,7 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
 
-    static const std::array<PresetInfo, 8> presets;
+    static const std::array<PresetInfo, 16> presets;
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -150,21 +150,29 @@ private:
         std::atomic<float>* driftAmt = nullptr;
         std::atomic<float>* grainSize = nullptr;
         std::atomic<float>* width = nullptr;
+        std::atomic<float>* reverseAmt = nullptr;
 
         // Glitch section
         std::atomic<float>* stutterAmt = nullptr;
         std::atomic<float>* gateAmt = nullptr;
         std::atomic<float>* crushAmt = nullptr;
         std::atomic<float>* stutterLen = nullptr;
+        std::atomic<float>* rhythmDepth = nullptr;
+        std::atomic<float>* rhythmPattern = nullptr;
         std::atomic<float>* freeze = nullptr;
 
         // Stereo section
         std::atomic<float>* spread = nullptr;
         std::atomic<float>* bounce = nullptr;
         std::atomic<float>* autoPan = nullptr;
+        std::atomic<float>* stereo = nullptr; // Main-section macro that scales the stereo amounts
+
+        // Tempo section
+        std::atomic<float>* tempoSync = nullptr;
+        std::atomic<float>* division = nullptr;
     };
 
-    static constexpr float maxDelaySeconds = 2.0f;
+    static constexpr float maxDelaySeconds = 4.0f; // long enough for a bar at slow tempos
     static constexpr float cloudSeconds    = 4.0f;
     static constexpr int   maxGrains       = 16;
 
@@ -185,6 +193,11 @@ private:
     float stutterMinSec = 0.006f, stutterMaxSec = 0.06f;
     float driftScale = 1.0f;
     float panPhase = 0.0f;
+    std::array<float, 2> revPhase { 0.0f, 0.0f };
+
+    // Rhythm gate state
+    double freeRunBeats = 0.0;   // song position used when the host sends none
+    float rhythmGain = 1.0f;
 
     // Glitch state
     int stutterRemaining = 0;
@@ -212,7 +225,7 @@ private:
     // Smoothed values so parameter changes never jump (jumps are what cause clicks).
     juce::SmoothedValue<float> feedbackSmooth, echoMixSmooth, cloudLevelSmooth, pitchMixSmooth,
                                delaySmooth, mixSmooth, widthSmooth, inputSmooth,
-                               spreadSmooth, bounceSmooth, panDepthSmooth;
+                               spreadSmooth, bounceSmooth, panDepthSmooth, reverseSmooth;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DelayReverbProcessor)
 };
