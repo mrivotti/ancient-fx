@@ -131,6 +131,7 @@ private:
         float envStep = 0.0f;
         float gainL = 0.0f;
         float gainR = 0.0f;
+        float level = 1.0f;     // pitch-dependent trim: up-pitched grains are quieter
     };
 
     // Raw parameter pointers, read once per block.
@@ -216,6 +217,8 @@ private:
     std::array<Grain, maxGrains> grains {};
     std::array<PitchShifter, 2> shifters;
     std::array<juce::dsp::IIR::Filter<float>, 2> toneFilters;
+    // Band limits inside the feedback loop: cut sub-rumble and fizz on every repeat.
+    std::array<juce::dsp::IIR::Filter<float>, 2> loopHighPass, loopLowPass;
     juce::Reverb reverb;
     juce::Random random;
 

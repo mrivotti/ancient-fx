@@ -156,11 +156,12 @@ void DelayReverbProcessor::updateToneFilters (const PresetInfo& preset)
 {
     for (auto& filter : toneFilters)
     {
+        // Bright shelf: +3 dB on the output only (gain factor is linear, so 1.41 = +3 dB).
         if (! preset.dark)
             filter.coefficients = juce::dsp::IIR::Coefficients<float>::makeHighShelf ((float) currentSampleRate,
                                                                                       preset.toneHz,
                                                                                       0.707f,
-                                                                                      2.0f);
+                                                                                      1.41f);
         else
             filter.coefficients = juce::dsp::IIR::Coefficients<float>::makeLowPass ((float) currentSampleRate,
                                                                                     preset.toneHz,
@@ -207,6 +208,19 @@ void DelayReverbProcessor::prepareToPlay (double sampleRate, int /*samplesPerBlo
 
     for (auto& filter : toneFilters)
         filter.reset();
+
+    // Feedback band limits: 80 Hz high-pass, and a low-pass just under 7 kHz (kept below Nyquist).
+    const float loopLowCut = juce::jmin (7000.0f, 0.4f * (float) sampleRate);
+    for (auto& filter : loopHighPass)
+    {
+        filter.reset();
+        filter.coefficients = juce::dsp::IIR::Coefficients<float>::makeHighPass ((float) sampleRate, 80.0f, 0.707f);
+    }
+    for (auto& filter : loopLowPass)
+    {
+        filter.reset();
+        filter.coefficients = juce::dsp::IIR::Coefficients<float>::makeLowPass ((float) sampleRate, loopLowCut, 0.707f);
+    }
 
     feedbackSmooth.reset (sampleRate, 0.03);
     echoMixSmooth.reset (sampleRate, 0.03);
@@ -288,6 +302,8 @@ void DelayReverbProcessor::spawnGrain (const PresetInfo& preset)
     voice->envStep   = 1.0f / length;
     voice->gainL     = std::cos (pan);
     voice->gainR     = std::sin (pan);
+    // Higher grains carry more energy per pitch step; trim them so they don't pierce.
+    voice->level     = juce::jmin (1.0f, 1.0f / std::sqrt (ratio));
 }
 
 float DelayReverbProcessor::readCloud (size_t channel, float position) const
@@ -530,7 +546,7 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             for (int ch = 0; ch < numChannels; ++ch)
             {
                 const float gain = numChannels == 1 ? 0.7f : (ch == 0 ? grain.gainL : grain.gainR);
-                grainOut[ch] += window * gain * readCloud ((size_t) ch, grain.readPos);
+                grainOut[ch] += window * gain * grain.level * readCloud ((size_t) ch, grain.readPos);
             }
 
             grain.readPos += grain.increment;
@@ -564,11 +580,18 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             if (readPos < 0.0f)
                 readPos += (float) bufferSize;
 
-            echo[ch] = toneFilters[(size_t) ch].processSample (readDelay ((size_t) ch, readPos)) * gateGain;
+            const float raw   = readDelay ((size_t) ch, readPos);
+            const float toned = toneFilters[(size_t) ch].processSample (raw);
+
+            // The tone filter is applied to the output. Dark presets also keep it in the loop, since a
+            // low-pass only ever cuts. Bright presets feed back the raw signal: a high shelf inside the
+            // loop boosts the highs on every repeat, which made the highs build up and clash.
+            const float loopIn = (preset.dark ? toned : raw) * gateGain;
+            echo[ch] = toned * gateGain;
 
             // Shifter always runs so its buffer stays filled; pitchMix fades it in and out.
-            const float shifted = shifters[(size_t) ch].process (echo[ch], phaseStep);
-            fb[ch] = echo[ch] * (1.0f - pitchMix) + shifted * pitchMix;
+            const float shifted = shifters[(size_t) ch].process (loopIn, phaseStep);
+            fb[ch] = loopIn * (1.0f - pitchMix) + shifted * pitchMix;
 
             // Reverse echo: two crossfaded heads play the recent delay window backwards.
             float& t = revPhase[(size_t) ch];
@@ -601,7 +624,8 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             const float source = numChannels == 2 ? fb[ch] * (1.0f - crossAmt) + fb[1 - ch] * crossAmt
                                                   : fb[ch];
 
-            delayBuffers[(size_t) ch][(size_t) writePos] = dry[ch] * inGain + std::tanh (source * feedback);
+            const float conditioned = loopLowPass[(size_t) ch].processSample (loopHighPass[(size_t) ch].processSample (source));
+            delayBuffers[(size_t) ch][(size_t) writePos] = dry[ch] * inGain + std::tanh (conditioned * feedback);
             // Reverse crossfades the echoes between forward and backwards playback.
             const float echoOut = echo[ch] * (1.0f - revMix) + revOut[ch] * revMix;
 
