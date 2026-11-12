@@ -9,7 +9,7 @@ A creative delay, reverb and glitch effect plugin (VST3, AU, and standalone) bui
 - **Glitch:** Stutter, Gate, Crush and Stutter Length.
 - **Stereo:** Width, Spread, Bounce and Auto-Pan.
 
-Pick a preset from the dropdown at the top. Eight presets are included, four bright and four dark.
+Pick a preset from the dropdown at the top. Twenty-two presets are included: eleven bright, eleven dark. The last six are calm presets with slow echoes and soft, warm rooms.
 
 ## Build (macOS)
 

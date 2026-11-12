@@ -57,7 +57,7 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
 
-    static const std::array<PresetInfo, 16> presets;
+    static const std::array<PresetInfo, 22> presets;
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

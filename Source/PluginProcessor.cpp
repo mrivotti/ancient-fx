@@ -3,7 +3,7 @@
 
 // Fields: name, dark, delayMs, feedback, echoMix, pingPong, pitchSemis, toneHz,
 //         roomSize, damping, reverbWet, cloudDensity, grainPitches
-const std::array<PresetInfo, 16> DelayReverbProcessor::presets { {
+const std::array<PresetInfo, 22> DelayReverbProcessor::presets { {
     // Bright
     { "Angel Choir",   false, 420.0f,  0.75f, 0.60f, false, +12.0f, 3500.0f, 0.90f, 0.10f, 0.70f, 0.50f, { 12, 19, 24, 31 } },
     { "Glass Ping",    false, 240.0f,  0.60f, 0.80f, true,   0.0f,  5000.0f, 0.50f, 0.20f, 0.30f, 0.00f, {  0,  0,  0,  0 } },
@@ -25,6 +25,13 @@ const std::array<PresetInfo, 16> DelayReverbProcessor::presets { {
     { "Dust Radio",    true,  220.0f,  0.50f, 0.80f, false,  -2.0f, 1100.0f, 0.40f, 0.90f, 0.35f, 0.60f, { -7, -12, 0, 5 } },
     // Ancient
     { "Ruins",         true,  1000.0f, 0.88f, 0.65f, true,  -7.0f,  700.0f, 0.90f, 0.85f, 0.80f, 0.70f, { -7, -12, -19, -24 } },
+    // Calm: soft, slow repeats in large, warm rooms. Added last so saved presets keep their index.
+    { "Still Water",   true,  1100.0f, 0.30f, 0.25f, false,   0.0f, 1000.0f, 0.95f, 0.85f, 0.70f, 0.00f, {  0,  0,  0,  0 } }, // deep cave wash, few repeats
+    { "Morning Linen", false,  150.0f, 0.20f, 0.20f, false,   0.0f, 6000.0f, 0.35f, 0.20f, 0.30f, 0.00f, {  0,  0,  0,  0 } }, // short airy slapback
+    { "Lantern Hall",  true,   500.0f, 0.45f, 0.35f, true,  +12.0f, 1500.0f, 0.80f, 0.40f, 0.50f, 0.00f, {  0,  0,  0,  0 } }, // octave-up shimmer, bouncing
+    { "Quiet Harbour", false, 2000.0f, 0.25f, 0.08f, false,   0.0f, 4000.0f, 0.60f, 0.30f, 0.45f, 0.90f, {  0,  0, 12, 12 } }, // soft grain rain, almost no echo
+    { "Drifting Pines", true, 1500.0f, 0.50f, 0.35f, false, -12.0f,  900.0f, 0.85f, 0.75f, 0.55f, 0.30f, {  0,-12,  0,  7 } }, // sub-octave, dark and slow
+    { "Soft Lamplight", false, 350.0f, 0.35f, 0.30f, false,  +7.0f, 3500.0f, 0.90f, 0.10f, 0.70f, 0.00f, {  0,  0,  0,  0 } }, // bright bloom, fifth-up repeats
 } };
 
 namespace
