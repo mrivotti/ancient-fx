@@ -57,11 +57,12 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
 
-    static const std::array<PresetInfo, 22> presets;
+    static constexpr size_t numPresets = 22;
+    static const std::array<PresetInfo, numPresets> presets;
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
-    void updateToneFilters (const PresetInfo& preset);
+    void updateToneFilters (int presetIndex);
     void spawnGrain (const PresetInfo& preset);
     float readCloud (size_t channel, float position) const;
     float readDelay (size_t channel, float position) const;
@@ -217,6 +218,8 @@ private:
     std::array<Grain, maxGrains> grains {};
     std::array<PitchShifter, 2> shifters;
     std::array<juce::dsp::IIR::Filter<float>, 2> toneFilters;
+    // Tone coefficients for every preset, built in prepareToPlay so a preset change never allocates.
+    std::array<juce::dsp::IIR::Coefficients<float>::Ptr, numPresets> toneCoeffs;
     // Band limits inside the feedback loop: cut sub-rumble and fizz on every repeat.
     std::array<juce::dsp::IIR::Filter<float>, 2> loopHighPass, loopLowPass;
     juce::Reverb reverb;
