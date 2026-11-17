@@ -27,8 +27,19 @@ Build outputs are in `build/AncientFx_artefacts/Release/`:
 
 To install the plugins, copy the VST3 bundle to `~/Library/Audio/Plug-Ins/VST3/` and the AU bundle to `~/Library/Audio/Plug-Ins/Components/`, then rescan plugins in your DAW.
 
+## Tests
+
+Offline render tests (no host needed) check level, stability, ping-pong and grain loudness:
+
+```sh
+cmake -B build -DAF_TESTS=ON
+cmake --build build --target AncientFxTests
+./build/AncientFxTests_artefacts/Release/AncientFxTests
+```
+
 ## Layout
 
 - `CMakeLists.txt`: build setup, fetches JUCE 8.0.4
 - `Source/PluginProcessor.*`: delay, pitch shifter, granular cloud, glitch engine, stereo processing and parameters
 - `Source/PluginEditor.*`: the window and its sections
+- `Tests/RenderTests.cpp`: offline render tests (build with `-DAF_TESTS=ON`)

@@ -61,3 +61,19 @@ option (AF_LTO "Enable link-time optimisation (slower link)" OFF)
 if (AF_LTO)
     target_link_libraries (AncientFx PUBLIC juce::juce_recommended_lto_flags)
 endif()
+
+# Offline render tests: cmake -B build -DAF_TESTS=ON && cmake --build build --target AncientFxTests
+# then run build/AncientFxTests_artefacts/*/AncientFxTests
+option (AF_TESTS "Build the offline render tests" OFF)
+if (AF_TESTS)
+    juce_add_console_app(AncientFxTests PRODUCT_NAME "AncientFxTests")
+    target_sources(AncientFxTests PRIVATE Tests/RenderTests.cpp)
+    target_compile_definitions(AncientFxTests PRIVATE
+        JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(AncientFxTests PRIVATE
+        AncientFx
+        juce::juce_audio_utils
+        juce::juce_dsp
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
+endif()

@@ -3,7 +3,7 @@
 
 // Fields: name, dark, delayMs, feedback, echoMix, pingPong, pitchSemis, toneHz,
 //         roomSize, damping, reverbWet, cloudDensity, grainPitches
-const std::array<PresetInfo, 22> DelayReverbProcessor::presets { {
+const std::array<PresetInfo, DelayReverbProcessor::numPresets> DelayReverbProcessor::presets { {
     // Bright
     { "Angel Choir",   false, 420.0f,  0.75f, 0.60f, false, +12.0f, 3500.0f, 0.90f, 0.10f, 0.70f, 0.50f, { 12, 19, 24, 31 } },
     { "Glass Ping",    false, 240.0f,  0.60f, 0.80f, true,   0.0f,  5000.0f, 0.50f, 0.20f, 0.30f, 0.00f, {  0,  0,  0,  0 } },
@@ -40,6 +40,17 @@ namespace
     constexpr float divisionBeats[] = { 0.25f, 0.75f, 0.5f, 1.0f, 2.0f, 4.0f };
 
     // Rhythm gate patterns: 16 sixteenth-note steps per bar, 1 = gate open.
+    // Transparent below 0.8, then rounds off smoothly toward 1.0 so the sum can never clip hard.
+    inline float softClip (float x)
+    {
+        constexpr float knee = 0.8f;
+        const float a = std::abs (x);
+        if (a <= knee)
+            return x;
+        const float y = knee + (1.0f - knee) * std::tanh ((a - knee) / (1.0f - knee));
+        return x < 0.0f ? -y : y;
+    }
+
     constexpr int rhythmPatterns[4][16] = {
         { 1,0,0,0, 1,0,0,0, 1,0,0,0, 1,0,0,0 },   // Pump: a pulse on every beat
         { 0,0,1,0, 0,0,1,0, 0,0,1,0, 0,0,1,0 },   // Offbeat: a pulse on each "and"
@@ -159,26 +170,27 @@ juce::AudioProcessorValueTreeState::ParameterLayout DelayReverbProcessor::create
     return layout;
 }
 
-void DelayReverbProcessor::updateToneFilters (const PresetInfo& preset)
+void DelayReverbProcessor::updateToneFilters (int presetIndex)
 {
+    // Pointer assignment only (ref-counted), so this is safe on the audio thread.
     for (auto& filter : toneFilters)
-    {
-        // Bright shelf: +3 dB on the output only (gain factor is linear, so 1.41 = +3 dB).
-        if (! preset.dark)
-            filter.coefficients = juce::dsp::IIR::Coefficients<float>::makeHighShelf ((float) currentSampleRate,
-                                                                                      preset.toneHz,
-                                                                                      0.707f,
-                                                                                      1.41f);
-        else
-            filter.coefficients = juce::dsp::IIR::Coefficients<float>::makeLowPass ((float) currentSampleRate,
-                                                                                    preset.toneHz,
-                                                                                    0.707f);
-    }
+        filter.coefficients = toneCoeffs[(size_t) presetIndex];
 }
 
-void DelayReverbProcessor::prepareToPlay (double sampleRate, int /*samplesPerBlock*/)
+void DelayReverbProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     currentSampleRate = sampleRate;
+
+    // Allocate everything the audio thread needs up front.
+    dryBuffer.setSize (2, juce::jmax (1, samplesPerBlock), false, true, false);
+
+    for (size_t i = 0; i < presets.size(); ++i)
+    {
+        const auto& p = presets[i];
+        // Bright shelf: +3 dB on the output only (gain factor is linear, so 1.41 = +3 dB).
+        toneCoeffs[i] = p.dark ? juce::dsp::IIR::Coefficients<float>::makeLowPass ((float) sampleRate, p.toneHz, 0.707f)
+                               : juce::dsp::IIR::Coefficients<float>::makeHighShelf ((float) sampleRate, p.toneHz, 0.707f, 1.41f);
+    }
 
     bufferSize = juce::roundToInt (maxDelaySeconds * sampleRate);
     cloudSize  = juce::roundToInt (cloudSeconds * sampleRate);
@@ -344,7 +356,10 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         return;
 
     // Keep an untouched copy of the input for the Mix blend at the end.
-    dryBuffer.makeCopyOf (buffer, true);
+    if (dryBuffer.getNumSamples() < numSamples) // only if the host exceeds the size it announced
+        dryBuffer.setSize (2, numSamples, false, true, true);
+    for (int ch = 0; ch < numChannels; ++ch)
+        dryBuffer.copyFrom (ch, 0, buffer, ch, 0, numSamples);
 
     const int presetIndex    = juce::jlimit (0, (int) presets.size() - 1, juce::roundToInt (params.preset->load()));
     const PresetInfo& preset = presets[(size_t) presetIndex];
@@ -355,7 +370,7 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     if (presetIndex != currentPreset)
     {
         currentPreset = presetIndex;
-        updateToneFilters (preset);
+        updateToneFilters (presetIndex);
     }
 
 
@@ -457,13 +472,17 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     reverbParams.damping    = preset.damping;
     reverbParams.width      = 1.0f;
     reverbParams.wetLevel   = juce::jlimit (0.0f, 1.0f, preset.reverbWet * intensity * reverbAmt);
-    reverbParams.dryLevel   = 1.0f - 0.3f * intensity;
+    // juce::Reverb internally multiplies dryLevel by 2, so 0.5 is unity gain.
+    reverbParams.dryLevel   = 0.5f * (1.0f - 0.3f * intensity);
     reverbParams.freezeMode = 0.0f;
     reverb.setParameters (reverbParams);
 
     const float fastCoeff   = 1.0f - std::exp (-1.0f / (0.002f * sr)); // ~2 ms fades
     const float fadeSamples = 0.002f * sr;
     const float density     = preset.cloudDensity;
+    // Longer grains overlap more and get louder; stretch the spawn interval to keep the
+    // average overlap the same as at the default Grain Size (average grain 0.2175 s).
+    const float grainLenScale = juce::jlimit (0.25f, 4.0f, 0.5f * (grainMinSec + grainMaxSec) / 0.2175f);
 
     float* channelData[2] = { nullptr, nullptr };
     for (int ch = 0; ch < numChannels; ++ch)
@@ -487,6 +506,10 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             dry[ch] = channelData[ch][i];
             cloudBuffers[(size_t) ch][(size_t) cloudWritePos] = dry[ch];
         }
+
+        // Bounce feeds the echo input from the left only (mono sum), so echoes truly alternate
+        // even for centred or mono sources.
+        float delayIn[2] = { 0.0f, 0.0f };
 
         // Glitch triggers.
         float gateTarget = 1.0f;
@@ -540,6 +563,15 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         for (int ch = 0; ch < numChannels; ++ch)
             dry[ch] = dry[ch] * (1.0f - stutterMix) + lastSlice[(size_t) ch] * stutterMix;
 
+        if (numChannels == 2)
+        {
+            const float mono = 0.5f * (dry[0] + dry[1]);
+            delayIn[0] = dry[0] * (1.0f - crossAmt) + mono * crossAmt;
+            delayIn[1] = dry[1] * (1.0f - crossAmt);
+        }
+        else
+            delayIn[0] = dry[0];
+
         // Sum active grains.
         float grainOut[2] = { 0.0f, 0.0f };
         for (auto& grain : grains)
@@ -569,7 +601,7 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         if (density > 0.0f && --grainCountdown <= 0)
         {
             spawnGrain (preset);
-            const float interval = juce::jmap (random.nextFloat(), 0.04f, 0.25f) * sr / density;
+            const float interval = juce::jmap (random.nextFloat(), 0.04f, 0.25f) * sr * grainLenScale / density;
             grainCountdown = juce::jmax (1, juce::roundToInt (interval));
         }
 
@@ -632,7 +664,7 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                                                   : fb[ch];
 
             const float conditioned = loopLowPass[(size_t) ch].processSample (loopHighPass[(size_t) ch].processSample (source));
-            delayBuffers[(size_t) ch][(size_t) writePos] = dry[ch] * inGain + std::tanh (conditioned * feedback);
+            delayBuffers[(size_t) ch][(size_t) writePos] = delayIn[ch] * inGain + std::tanh (conditioned * feedback);
             // Reverse crossfades the echoes between forward and backwards playback.
             const float echoOut = echo[ch] * (1.0f - revMix) + revOut[ch] * revMix;
 
@@ -712,7 +744,7 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         }
 
         for (int ch = 0; ch < numChannels; ++ch)
-            channelData[ch][i] = out[ch];
+            channelData[ch][i] = softClip (out[ch]);
     }
 }
 
