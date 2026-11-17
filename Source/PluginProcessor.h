@@ -44,7 +44,7 @@ public:
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 4.0; }
+    double getTailLengthSeconds() const override { return tailSeconds.load(); }
 
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -75,6 +75,8 @@ private:
         static constexpr int windowSize = 2048;
         static constexpr int minDelay   = 256;
         static constexpr int bufferSize = 4096;
+        // Mean delay the shifter adds to the signal passing through it (samples).
+        static constexpr float averageLatency = (float) minDelay + 0.5f * (float) windowSize;
 
         void reset()
         {
@@ -212,12 +214,21 @@ private:
     std::array<float, 2> lastSlice { 0.0f, 0.0f };
     float stutterMix = 0.0f;
     float gateGain = 1.0f;
+    int crushRemaining = 0;     // samples left in the current crush burst
+    float crushEnv = 0.0f;      // smoothed 0..1 crush amount
+
+    // Freeze: the delay time is locked (to a whole number of samples) so the loop circulates unchanged.
+    bool wasFrozen = false;
+    float frozenDelay = 1.0f;
+
+    std::atomic<double> tailSeconds { 4.0 };
 
     std::array<std::vector<float>, 2> delayBuffers;
     std::array<std::vector<float>, 2> cloudBuffers;
     std::array<Grain, maxGrains> grains {};
     std::array<PitchShifter, 2> shifters;
-    std::array<juce::dsp::IIR::Filter<float>, 2> toneFilters;
+    // Three taps use the same tone: the echo output, the feedback loop and the reverse echo.
+    std::array<juce::dsp::IIR::Filter<float>, 2> toneFilters, loopToneFilters, reverseToneFilters;
     // Tone coefficients for every preset, built in prepareToPlay so a preset change never allocates.
     std::array<juce::dsp::IIR::Coefficients<float>::Ptr, numPresets> toneCoeffs;
     // Band limits inside the feedback loop: cut sub-rumble and fizz on every repeat.
@@ -231,7 +242,8 @@ private:
     // Smoothed values so parameter changes never jump (jumps are what cause clicks).
     juce::SmoothedValue<float> feedbackSmooth, echoMixSmooth, cloudLevelSmooth, pitchMixSmooth,
                                delaySmooth, mixSmooth, widthSmooth, inputSmooth,
-                               spreadSmooth, bounceSmooth, panDepthSmooth, reverseSmooth;
+                               spreadSmooth, bounceSmooth, panDepthSmooth, reverseSmooth,
+                               freezeSmooth, duckSmooth;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DelayReverbProcessor)
 };

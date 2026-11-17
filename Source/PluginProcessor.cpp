@@ -173,8 +173,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout DelayReverbProcessor::create
 void DelayReverbProcessor::updateToneFilters (int presetIndex)
 {
     // Pointer assignment only (ref-counted), so this is safe on the audio thread.
-    for (auto& filter : toneFilters)
-        filter.coefficients = toneCoeffs[(size_t) presetIndex];
+    for (auto* set : { &toneFilters, &loopToneFilters, &reverseToneFilters })
+        for (auto& filter : *set)
+            filter.coefficients = toneCoeffs[(size_t) presetIndex];
 }
 
 void DelayReverbProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
@@ -225,8 +226,14 @@ void DelayReverbProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     for (auto& shifter : shifters)
         shifter.reset();
 
-    for (auto& filter : toneFilters)
-        filter.reset();
+    for (auto* set : { &toneFilters, &loopToneFilters, &reverseToneFilters })
+        for (auto& filter : *set)
+            filter.reset();
+
+    crushRemaining = 0;
+    crushEnv = 0.0f;
+    wasFrozen = false;
+    frozenDelay = 1.0f;
 
     // Feedback band limits: 80 Hz high-pass, and a low-pass just under 7 kHz (kept below Nyquist).
     const float loopLowCut = juce::jmin (7000.0f, 0.4f * (float) sampleRate);
@@ -257,6 +264,10 @@ void DelayReverbProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     bounceSmooth.setCurrentAndTargetValue (0.0f);
     panDepthSmooth.setCurrentAndTargetValue (0.0f);
     delaySmooth.reset (sampleRate, 0.1);     // gliding delay time, like tape
+    freezeSmooth.reset (sampleRate, 0.05);
+    freezeSmooth.setCurrentAndTargetValue (0.0f);
+    duckSmooth.reset (sampleRate, 0.015);    // brief dip while a preset change swaps in
+    duckSmooth.setCurrentAndTargetValue (1.0f);
 
     feedbackSmooth.setCurrentAndTargetValue (0.0f);
     echoMixSmooth.setCurrentAndTargetValue (0.0f);
@@ -327,6 +338,9 @@ void DelayReverbProcessor::spawnGrain (const PresetInfo& preset)
 
 float DelayReverbProcessor::readCloud (size_t channel, float position) const
 {
+    if (position >= (float) cloudSize)
+        position -= (float) cloudSize;
+
     const int i0 = (int) position;
     const float frac = position - (float) i0;
     const int i1 = (i0 + 1) % cloudSize;
@@ -337,6 +351,11 @@ float DelayReverbProcessor::readCloud (size_t channel, float position) const
 
 float DelayReverbProcessor::readDelay (size_t channel, float position) const
 {
+    // Wrapping a tiny negative position can round up to exactly the buffer length; fold it back
+    // before splitting into index and fraction.
+    if (position >= (float) bufferSize)
+        position -= (float) bufferSize;
+
     const int i0 = (int) position;
     const float frac = position - (float) i0;
     const int i1 = (i0 + 1) % bufferSize;
@@ -361,17 +380,35 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     for (int ch = 0; ch < numChannels; ++ch)
         dryBuffer.copyFrom (ch, 0, buffer, ch, 0, numSamples);
 
-    const int presetIndex    = juce::jlimit (0, (int) presets.size() - 1, juce::roundToInt (params.preset->load()));
-    const PresetInfo& preset = presets[(size_t) presetIndex];
+    const int requestedPreset = juce::jlimit (0, (int) presets.size() - 1, juce::roundToInt (params.preset->load()));
     const float intensity    = juce::jlimit (0.0f, 1.0f, params.intensity->load());
     const float glitch       = juce::jlimit (0.0f, 1.0f, params.glitch->load());
     const bool freeze        = params.freeze->load() > 0.5f;
 
-    if (presetIndex != currentPreset)
+    // A preset change dips the wet signal, swaps while it is quiet, then fades back in,
+    // so the tone filters, loop routing and reverb settings never jump audibly.
+    bool presetSwapped = false;
+    if (currentPreset < 0)
     {
-        currentPreset = presetIndex;
-        updateToneFilters (presetIndex);
+        currentPreset = requestedPreset;
+        updateToneFilters (currentPreset);
+        presetSwapped = true;
     }
+    else if (requestedPreset != currentPreset)
+    {
+        duckSmooth.setTargetValue (0.0f);
+        if (duckSmooth.getCurrentValue() < 0.001f)
+        {
+            currentPreset = requestedPreset;
+            updateToneFilters (currentPreset);
+            duckSmooth.setTargetValue (1.0f);
+            presetSwapped = true;
+        }
+    }
+    else
+        duckSmooth.setTargetValue (1.0f);
+
+    const PresetInfo& preset = presets[(size_t) currentPreset];
 
 
     // Intensity section.
@@ -397,10 +434,10 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     const float sr = (float) currentSampleRate;
     const float stutterChance = glitch * stutterAmt * 8.0f / sr;
     const float gateChance    = glitch * gateAmt * 5.0f / sr;
-    const float crushMix      = juce::jlimit (0.0f, 1.0f, glitch * 0.8f * crushAmt);
 
     // Smoothed targets. Freeze holds the loop with a high feedback and mutes new input.
-    feedbackSmooth.setTargetValue (freeze ? 0.97f : juce::jlimit (0.0f, 0.95f, preset.feedback * intensity * feedbackAmt));
+    feedbackSmooth.setTargetValue (juce::jlimit (0.0f, 0.95f, preset.feedback * intensity * feedbackAmt));
+    freezeSmooth.setTargetValue (freeze ? 1.0f : 0.0f);
     echoMixSmooth.setTargetValue (preset.echoMix * intensity * echoAmt);
     cloudLevelSmooth.setTargetValue (0.8f * intensity * cloudAmt);
     inputSmooth.setTargetValue (freeze ? 0.0f : 1.0f);
@@ -433,7 +470,7 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         if (auto position = playHead->getPosition())
         {
             auto ppq = position->getPpqPosition();
-            if (ppq.hasValue())
+            if (position->getIsPlaying() && ppq.hasValue())
                 beatStart = *ppq;
         }
     }
@@ -445,10 +482,26 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
 
     const bool syncToTempo = params.tempoSync->load() > 0.5f;
     const int divisionIndex = juce::jlimit (0, 5, juce::roundToInt (params.division->load()));
-    const float syncedDelayMs = divisionBeats[divisionIndex] * 60000.0f / (float) tempo;
-    const float delayMs = syncToTempo ? syncedDelayMs : preset.delayMs;
+    float syncedDelayMs = divisionBeats[divisionIndex] * 60000.0f / (float) tempo;
 
-    delaySmooth.setTargetValue (juce::jlimit (1.0f, (float) bufferSize - 2.0f, delayMs * 0.001f * sr));
+    // Too long for the delay line (slow tempo): halve until it fits, leaving room for Spread's 1.3x.
+    const float maxSyncMs = ((float) bufferSize - 2.0f) / sr * 1000.0f / 1.3f;
+    while (syncedDelayMs > maxSyncMs)
+        syncedDelayMs *= 0.5f;
+
+    const float delayMs = syncToTempo ? syncedDelayMs : preset.delayMs;
+    const float delayTarget = juce::jlimit (1.0f, (float) bufferSize - 2.0f, delayMs * 0.001f * sr);
+
+    // Freeze locks the delay to a whole number of samples so the loop repeats without interpolation loss.
+    if (freeze && ! wasFrozen)
+        frozenDelay = juce::jmax (1.0f, std::round (delaySmooth.getTargetValue()));
+    wasFrozen = freeze;
+    delaySmooth.setTargetValue (freeze ? frozenDelay : delayTarget);
+
+    // The wet signal is ducked while a preset swaps in, so jump to the new delay time instead of
+    // gliding there (the glide would be heard as a fast pitch sweep as the signal returns).
+    if (presetSwapped && ! freeze)
+        delaySmooth.setCurrentAndTargetValue (delayTarget);
 
     // Pitch shift in the feedback path: every repeat climbs (or falls) again.
     const float pitchSemis = preset.pitchSemis * intensity * pitchAmt;
@@ -477,6 +530,15 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     reverbParams.freezeMode = 0.0f;
     reverb.setParameters (reverbParams);
 
+    // Tail estimate for the host: echoes until -60 dB, plus the room. Freeze never ends.
+    {
+        const float fbEff = juce::jlimit (0.0f, 0.95f, preset.feedback * intensity * feedbackAmt);
+        const double repeats = fbEff > 0.01f ? 6.9 / -std::log ((double) fbEff) : 0.0;
+        const double echoTail = (double) delayMs * 0.001 * (repeats + 1.0);
+        const double roomTail = reverbParams.wetLevel > 0.01f ? 2.0 + 6.0 * (double) reverbParams.roomSize : 0.0;
+        tailSeconds = freeze ? 30.0 : juce::jmin (30.0, echoTail + roomTail);
+    }
+
     const float fastCoeff   = 1.0f - std::exp (-1.0f / (0.002f * sr)); // ~2 ms fades
     const float fadeSamples = 0.002f * sr;
     const float density     = preset.cloudDensity;
@@ -499,12 +561,14 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         const float spreadAmt  = spreadSmooth.getNextValue();
         const float crossAmt   = bounceSmooth.getNextValue();
         const float revMix     = reverseSmooth.getNextValue();
+        const float fz         = freezeSmooth.getNextValue();
 
         float dry[2] = { 0.0f, 0.0f };
         for (int ch = 0; ch < numChannels; ++ch)
         {
             dry[ch] = channelData[ch][i];
-            cloudBuffers[(size_t) ch][(size_t) cloudWritePos] = dry[ch];
+            if (! freeze)
+                cloudBuffers[(size_t) ch][(size_t) cloudWritePos] = dry[ch];
         }
 
         // Bounce feeds the echo input from the left only (mono sum), so echoes truly alternate
@@ -605,55 +669,67 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             grainCountdown = juce::jmax (1, juce::roundToInt (interval));
         }
 
-        float echo[2]  = { 0.0f, 0.0f };
-        float fb[2]    = { 0.0f, 0.0f };
+        float echo[2]   = { 0.0f, 0.0f };
+        float fb[2]     = { 0.0f, 0.0f };
+        float held[2]   = { 0.0f, 0.0f };   // untouched delay read, recirculated while frozen
         float revOut[2] = { 0.0f, 0.0f };
+
+        // The pitch shifter delays the loop signal. Take the feedback from a tap that much earlier so
+        // every repeat still lands on the grid (Tempo Sync stays in time); the echo output tap is unchanged.
+        const float loopLatency = pitchMix * PitchShifter::averageLatency;
+        const bool reverseOn    = revMix > 0.0001f;
+        const float bufF        = (float) bufferSize;
+        auto wrapPos = [bufF] (float p) { return p < 0.0f ? p + bufF : p; };
+
         for (int ch = 0; ch < numChannels; ++ch)
         {
             // Spread: the right channel's echo time is stretched, so echoes spread across the stereo field.
-            const float chDelay = juce::jmin ((float) bufferSize - 2.0f,
-                                              delayF * (ch == 1 ? 1.0f + 0.3f * spreadAmt : 1.0f));
+            // Freeze removes it so the locked delay stays a whole number of samples.
+            const float chDelay = juce::jmin (bufF - 2.0f,
+                                              delayF * (ch == 1 ? 1.0f + 0.3f * spreadAmt * (1.0f - fz) : 1.0f));
 
-            // Read the delay line at a fractional, smoothly moving position.
-            float readPos = (float) writePos - chDelay;
-            if (readPos < 0.0f)
-                readPos += (float) bufferSize;
+            // Output tap: read the delay line at a fractional, smoothly moving position.
+            const float outRaw = readDelay ((size_t) ch, wrapPos ((float) writePos - chDelay));
+            const float toned  = toneFilters[(size_t) ch].processSample (outRaw);
 
-            const float raw   = readDelay ((size_t) ch, readPos);
-            const float toned = toneFilters[(size_t) ch].processSample (raw);
+            // Loop tap.
+            const float loopRaw   = readDelay ((size_t) ch, wrapPos ((float) writePos - juce::jmax (1.0f, chDelay - loopLatency)));
+            const float loopToned = loopToneFilters[(size_t) ch].processSample (loopRaw);
 
             // The tone filter is applied to the output. Dark presets also keep it in the loop, since a
             // low-pass only ever cuts. Bright presets feed back the raw signal: a high shelf inside the
             // loop boosts the highs on every repeat, which made the highs build up and clash.
-            const float loopIn = (preset.dark ? toned : raw) * gateGain;
+            // The glitch gate only mutes what you hear; it no longer erases the loop.
+            const float loopIn = preset.dark ? loopToned : loopRaw;
             echo[ch] = toned * gateGain;
+            held[ch] = outRaw;
 
             // Shifter always runs so its buffer stays filled; pitchMix fades it in and out.
             const float shifted = shifters[(size_t) ch].process (loopIn, phaseStep);
             fb[ch] = loopIn * (1.0f - pitchMix) + shifted * pitchMix;
 
             // Reverse echo: two crossfaded heads play the recent delay window backwards.
+            // The window is kept inside the delay line, and the result gets the same tone as the forward echo.
             float& t = revPhase[(size_t) ch];
-            const float window = juce::jmax (1.0f, juce::jmin (chDelay, (float) bufferSize * 0.5f));
+            const float window = juce::jmax (1.0f, juce::jmin (chDelay, bufF - 2.0f - chDelay));
             t += 1.0f;
             if (t >= window)
-                t -= window;
+                t = std::fmod (t, window);
 
             float reversed = 0.0f;
-            for (int head = 0; head < 2; ++head)
+            if (reverseOn)
             {
-                float u = t + 0.5f * window * (float) head;
-                if (u >= window)
-                    u -= window;
+                for (int head = 0; head < 2; ++head)
+                {
+                    float u = t + 0.5f * window * (float) head;
+                    if (u >= window)
+                        u -= window;
 
-                const float s = std::sin (juce::MathConstants<float>::pi * u / window);
-                int index = (writePos - (int) chDelay - (int) u) % bufferSize;
-                if (index < 0)
-                    index += bufferSize;
-
-                reversed += s * s * delayBuffers[(size_t) ch][(size_t) index];
+                    const float s = std::sin (juce::MathConstants<float>::pi * u / window);
+                    reversed += s * s * readDelay ((size_t) ch, wrapPos ((float) writePos - chDelay - u));
+                }
             }
-            revOut[ch] = reversed;
+            revOut[ch] = reverseToneFilters[(size_t) ch].processSample (reversed) * gateGain;
         }
 
         // Write feedback (ping-pong crosses channels) through a soft limiter so high feedback stays stable.
@@ -664,7 +740,13 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                                                   : fb[ch];
 
             const float conditioned = loopLowPass[(size_t) ch].processSample (loopHighPass[(size_t) ch].processSample (source));
-            delayBuffers[(size_t) ch][(size_t) writePos] = delayIn[ch] * inGain + std::tanh (conditioned * feedback);
+            const float looped      = std::tanh (conditioned * feedback);
+
+            // Freeze crossfades to a lossless loop: the raw delay read goes straight back in at unity gain
+            // (no filters, pitch shift or limiter), and new input is muted.
+            const float written = looped * (1.0f - fz) + held[ch] * fz;
+            delayBuffers[(size_t) ch][(size_t) writePos] = delayIn[ch] * inGain + written;
+
             // Reverse crossfades the echoes between forward and backwards playback.
             const float echoOut = echo[ch] * (1.0f - revMix) + revOut[ch] * revMix;
 
@@ -674,7 +756,8 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         }
 
         writePos      = (writePos + 1) % bufferSize;
-        cloudWritePos = (cloudWritePos + 1) % cloudSize;
+        if (! freeze)
+            cloudWritePos = (cloudWritePos + 1) % cloudSize;
     }
 
     if (numChannels == 2)
@@ -682,16 +765,25 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     else
         reverb.processMono (channelData[0], numSamples);
 
-    // Glitch crush: sample-and-hold plus bit reduction on the final output.
-    if (glitch > 0.0f)
+    // Glitch crush: occasional bursts of sample-and-hold plus bit reduction on the output,
+    // like the stutter and gate. Glitch sets how crushed a burst is, Crush how often they happen.
     {
-        const int bits        = juce::roundToInt (16.0f - 11.0f * glitch);
-        const float levels    = (float) (1 << bits);
-        const int holdSamples = 1 + juce::roundToInt (glitch * 10.0f);
+        const float crushChance = glitch * crushAmt * 3.0f / sr;
+        const float levels      = std::exp2 (16.0f - 11.0f * glitch);
+        const int holdSamples   = 1 + juce::roundToInt (glitch * 10.0f * sr / 44100.0f); // same pitch of grit at any rate
 
-        for (int ch = 0; ch < numChannels; ++ch)
+        for (int i = 0; i < numSamples; ++i)
         {
-            for (int i = 0; i < numSamples; ++i)
+            if (crushRemaining > 0)
+                --crushRemaining;
+            else if (glitch > 0.0f && random.nextFloat() < crushChance)
+                crushRemaining = juce::roundToInt (juce::jmap (random.nextFloat(), 0.05f, 0.3f) * sr);
+
+            crushEnv += ((crushRemaining > 0 ? 1.0f : 0.0f) - crushEnv) * fastCoeff;
+            if (crushEnv < 0.0001f)
+                continue;
+
+            for (int ch = 0; ch < numChannels; ++ch)
             {
                 const float x = channelData[ch][i];
 
@@ -699,12 +791,13 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                     crushHeld[(size_t) ch] = std::round (x * levels) / levels;
 
                 crushCounter[(size_t) ch] = (crushCounter[(size_t) ch] + 1) % holdSamples;
-                channelData[ch][i] = x + (crushHeld[(size_t) ch] - x) * crushMix;
+                channelData[ch][i] = x + (crushHeld[(size_t) ch] - x) * 0.9f * crushEnv;
             }
         }
     }
 
-    // Mix (dry vs wet) and Width (mid/side), per sample.
+    // Width (mid/side), Auto-Pan and the rhythm gate shape the wet signal only, so Mix 0 is a clean
+    // bypass. The soft clipper also sits on the wet signal, leaving the dry path untouched.
     const float* dryData[2] = { nullptr, nullptr };
     for (int ch = 0; ch < numChannels; ++ch)
         dryData[ch] = dryBuffer.getReadPointer (ch);
@@ -713,7 +806,8 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     {
         const float wetAmount = mixSmooth.getNextValue();
         const float width     = widthSmooth.getNextValue();
-        const float panDepth = panDepthSmooth.getNextValue();
+        const float panDepth  = panDepthSmooth.getNextValue();
+        const float duck      = duckSmooth.getNextValue();
 
         // Rhythm gate on the wet signal: 16 steps per bar, smoothed so the steps don't click.
         const double beat = beatStart + i * beatsPerSample;
@@ -721,16 +815,16 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         const float open = rhythmPatterns[rhythmPattern][step] ? 1.0f : 0.0f;
         rhythmGain += ((1.0f - rhythmDepth * (1.0f - open)) - rhythmGain) * fastCoeff;
 
-        float out[2] = { 0.0f, 0.0f };
+        float wet[2] = { 0.0f, 0.0f };
         for (int ch = 0; ch < numChannels; ++ch)
-            out[ch] = dryData[ch][i] * (1.0f - wetAmount) + channelData[ch][i] * wetAmount * rhythmGain;
+            wet[ch] = channelData[ch][i];
 
         if (numChannels == 2)
         {
-            const float mid  = 0.5f * (out[0] + out[1]);
-            const float side = 0.5f * (out[0] - out[1]) * width;
-            out[0] = mid + side;
-            out[1] = mid - side;
+            const float mid  = 0.5f * (wet[0] + wet[1]);
+            const float side = 0.5f * (wet[0] - wet[1]) * width;
+            wet[0] = mid + side;
+            wet[1] = mid - side;
 
             // Auto-Pan: a slow sweep from left to right, equal-power, unity at centre.
             panPhase += twoPi * 0.2f / sr;
@@ -739,12 +833,13 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
 
             const float pan   = panDepth * std::sin (panPhase);
             const float theta = juce::MathConstants<float>::pi * 0.25f * (1.0f + pan);
-            out[0] *= std::cos (theta) * juce::MathConstants<float>::sqrt2;
-            out[1] *= std::sin (theta) * juce::MathConstants<float>::sqrt2;
+            wet[0] *= std::cos (theta) * juce::MathConstants<float>::sqrt2;
+            wet[1] *= std::sin (theta) * juce::MathConstants<float>::sqrt2;
         }
 
         for (int ch = 0; ch < numChannels; ++ch)
-            channelData[ch][i] = softClip (out[ch]);
+            channelData[ch][i] = dryData[ch][i] * (1.0f - wetAmount)
+                                 + softClip (wet[ch] * rhythmGain * duck) * wetAmount;
     }
 }
 
