@@ -94,7 +94,7 @@ DelayReverbProcessor::DelayReverbProcessor()
 
     params.tempoSync   = raw ("tempoSync");
     params.division    = raw ("division");
-    params.reverseAmt  = raw ("revAmt");
+    params.reverseAmt  = raw ("reverseAmt");
     params.rhythmDepth   = raw ("rhythmDepth");
     params.rhythmPattern = raw ("rhythmPattern");
 }
@@ -134,7 +134,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout DelayReverbProcessor::create
     addFloat ("cloudAmt",    "Cloud",      1.00f);
     addFloat ("driftAmt",    "Drift",      0.50f);
     addFloat ("grainSize",   "Grain Size", 0.50f);
-    addFloat ("revAmt",      "Reverse",    0.00f);
+    addFloat ("reverseAmt",      "Reverse",    0.00f);
     addFloat ("width",       "Width",      1.00f, 2.0f); // 0 = mono, 1 = normal, 2 = wide
 
     // Glitch section
@@ -143,10 +143,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout DelayReverbProcessor::create
     addFloat ("crushAmt",   "Crush",          1.00f);
     addFloat ("stutterLen", "Stutter Length", 0.50f);
     addFloat ("rhythmDepth", "Rhythm", 0.00f);
-    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { "rhythmPattern", 1 },
-                                                             "Rhythm Pattern",
-                                                             juce::NormalisableRange<float> (0.0f, 3.0f, 1.0f),
-                                                             0.0f));
+    layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "rhythmPattern", 1 },
+                                                              "Rhythm Pattern",
+                                                              juce::StringArray { "Pump", "Offbeat", "Stutter", "Syncop" },
+                                                              0));
 
     // Stereo section
     addFloat ("spread",  "Spread",   0.00f);
@@ -154,14 +154,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout DelayReverbProcessor::create
     addFloat ("autoPan", "Auto-Pan", 0.00f);
 
     // Tempo section
-    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { "tempoSync", 1 },
-                                                             "Tempo Sync",
-                                                             juce::NormalisableRange<float> (0.0f, 1.0f, 1.0f),
-                                                             0.0f));
-    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { "division", 1 },
-                                                             "Division",
-                                                             juce::NormalisableRange<float> (0.0f, 5.0f, 1.0f),
-                                                             2.0f));
+    layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "tempoSync", 1 },
+                                                            "Tempo Sync",
+                                                            false));
+    layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "division", 1 },
+                                                              "Division",
+                                                              juce::StringArray { "1/16", "1/8.", "1/8", "1/4", "1/2", "1 Bar" },
+                                                              2));
 
     layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "freeze", 1 },
                                                             "Freeze",
