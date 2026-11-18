@@ -436,7 +436,7 @@ namespace
         std::printf ("Reverse with a 2 s delay and Spread (Quiet Harbour)\n");
         auto p = makeProcessor (44100.0, 20);
         setParam (*p, "intensity", 1.0f);
-        setParam (*p, "revAmt", 1.0f);
+        setParam (*p, "reverseAmt", 1.0f);
         setParam (*p, "spread", 1.0f);
         auto out = render (*p, noise (44100.0, 10.0, 0.5f, 2.0, false));
         check (allFinite (out) && peak (out) <= 1.0f, "finite and bounded, peak " + juce::String (peak (out), 3));

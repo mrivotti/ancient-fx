@@ -16,7 +16,7 @@ DelayReverbEditor::DelayReverbEditor (DelayReverbProcessor& p)
                        { "cloudAmt",    "Cloud",      accentColour },
                        { "driftAmt",    "Drift",      accentColour },
                        { "grainSize",   "Grain Size", accentColour },
-                       { "revAmt",      "Reverse",    accentColour } },
+                       { "reverseAmt",      "Reverse",    accentColour } },
                      2),
       mainPage (p.apvts,
                 "MAIN",
