@@ -100,22 +100,25 @@ namespace ui
             // Background glows in the section colour as the value rises.
             ancient::theme::fillSurface (g, b, boxColour.interpolatedWith (accent, 0.04f + 0.30f * v));
             g.setColour (boxOutline.interpolatedWith (accent, 0.15f + 0.6f * v));
-            g.drawRect (b, 1.0f);
+            ancient::theme::outlineSurface (g, b, 1.0f);
 
-            // Corner brackets in the section colour, brighter at high values.
-            g.setColour (accent.withAlpha (0.45f + 0.55f * v));
-            const float len = 9.0f;
-            const float thick = 2.0f;
-            const auto r = b.reduced (3.0f);
-
-            g.drawLine (r.getX(), r.getY(), r.getX() + len, r.getY(), thick);
-            g.drawLine (r.getX(), r.getY(), r.getX(), r.getY() + len, thick);
-            g.drawLine (r.getRight(), r.getY(), r.getRight() - len, r.getY(), thick);
-            g.drawLine (r.getRight(), r.getY(), r.getRight(), r.getY() + len, thick);
-            g.drawLine (r.getX(), r.getBottom(), r.getX() + len, r.getBottom(), thick);
-            g.drawLine (r.getX(), r.getBottom(), r.getX(), r.getBottom() - len, thick);
-            g.drawLine (r.getRight(), r.getBottom(), r.getRight() - len, r.getBottom(), thick);
-            g.drawLine (r.getRight(), r.getBottom(), r.getRight(), r.getBottom() - len, thick);
+            if (ancient::theme::skin().radius <= 0.0f)   // brackets suit square corners only
+            {
+                // Corner brackets in the section colour, brighter at high values.
+                g.setColour (accent.withAlpha (0.45f + 0.55f * v));
+                const float len = 9.0f;
+                const float thick = 2.0f;
+                const auto r = b.reduced (3.0f);
+    
+                g.drawLine (r.getX(), r.getY(), r.getX() + len, r.getY(), thick);
+                g.drawLine (r.getX(), r.getY(), r.getX(), r.getY() + len, thick);
+                g.drawLine (r.getRight(), r.getY(), r.getRight() - len, r.getY(), thick);
+                g.drawLine (r.getRight(), r.getY(), r.getRight(), r.getY() + len, thick);
+                g.drawLine (r.getX(), r.getBottom(), r.getX() + len, r.getBottom(), thick);
+                g.drawLine (r.getX(), r.getBottom(), r.getX(), r.getBottom() - len, thick);
+                g.drawLine (r.getRight(), r.getBottom(), r.getRight() - len, r.getBottom(), thick);
+                g.drawLine (r.getRight(), r.getBottom(), r.getRight(), r.getBottom() - len, thick);
+            }
 
             // Hero controls get an extra phosphor frame and tint, so they stand out.
             if (hero)
@@ -215,7 +218,7 @@ namespace ui
             const auto b = getLocalBounds().toFloat().reduced (1.0f);
             ancient::theme::fillSurface (g, b, boxColour.interpolatedWith (sectionColour, highlighted ? 0.14f : 0.07f));
             g.setColour (highlighted ? phosphorColour.withAlpha (0.7f) : boxOutline);
-            g.drawRect (b, highlighted ? 2.0f : 1.0f);
+            ancient::theme::outlineSurface (g, b, highlighted ? 2.0f : 1.0f);
         }
 
         void resized() override
