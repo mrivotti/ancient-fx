@@ -36,6 +36,9 @@ juce_add_plugin(AncientFx
 
 target_sources(AncientFx PRIVATE
     Source/PluginProcessor.cpp
+    Source/GrainCloud.cpp
+    Source/GrainCloud.h
+    Source/PitchShifter.h
     Source/PluginProcessor.h
     Source/PluginEditor.cpp
     Source/PluginEditor.h)
