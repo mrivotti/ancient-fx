@@ -44,7 +44,9 @@ cmake --build build --target AncientFxTests
 ## Layout
 
 - `CMakeLists.txt`: build setup, fetches JUCE 8.0.4
-- `Source/PluginProcessor.*`: delay, pitch shifter, granular cloud, glitch engine, stereo processing and parameters
+- `Source/PluginProcessor.*`: parameters, presets and the processing stages (echo loop, glitch, reverb, crush, stereo and rhythm)
+- `Source/PitchShifter.h`: the pitch shifter used in the feedback loop
+- `Source/GrainCloud.*`: the rolling input recording and the grains read from it
 - `Source/PluginEditor.*`: the window and its sections
 - `Source/AncientUI.h`: look and feel, title, scanline overlay, and the knob cell and page components
 - `Tests/RenderTests.cpp`: offline render tests (build with `-DAF_TESTS=ON`)

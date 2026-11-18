@@ -193,17 +193,12 @@ void DelayReverbProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     }
 
     bufferSize = juce::roundToInt (maxDelaySeconds * sampleRate);
-    cloudSize  = juce::roundToInt (cloudSeconds * sampleRate);
+    cloud.prepare (sampleRate);
 
     for (auto& buffer : delayBuffers)
         buffer.assign ((size_t) bufferSize, 0.0f);
 
-    for (auto& buffer : cloudBuffers)
-        buffer.assign ((size_t) cloudSize, 0.0f);
-
     writePos = 0;
-    cloudWritePos = 0;
-    grainCountdown = 0;
     lfoPhase = 0.0f;
     panPhase = 0.0f;
     revPhase = { 0.0f, 0.0f };
@@ -218,9 +213,6 @@ void DelayReverbProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     lastSlice = { 0.0f, 0.0f };
     stutterMix = 0.0f;
     gateGain = 1.0f;
-
-    for (auto& grain : grains)
-        grain = Grain {};
 
     for (auto& shifter : shifters)
         shifter.reset();
@@ -294,60 +286,6 @@ bool DelayReverbProcessor::isBusesLayoutSupported (const BusesLayout& layouts) c
     return mainIn == mainOut;
 }
 
-void DelayReverbProcessor::spawnGrain (const PresetInfo& preset)
-{
-    Grain* voice = nullptr;
-    for (auto& grain : grains)
-    {
-        if (! grain.active)
-        {
-            voice = &grain;
-            break;
-        }
-    }
-
-    if (voice == nullptr)
-        return;
-
-    const int semis   = preset.grainPitches[(size_t) random.nextInt (4)];
-    const float ratio = (float) std::pow (2.0, semis / 12.0);
-    const float sr    = (float) currentSampleRate;
-
-    // Start somewhere in the recent past and keep the grain behind the write head.
-    const float back = juce::jmap (random.nextFloat(), 0.5f, 1.5f) * sr;
-    float length     = juce::jmap (random.nextFloat(), grainMinSec, grainMaxSec) * sr;
-    length           = juce::jmax (1.0f, juce::jmin (length, 0.9f * back / ratio));
-
-    float position = (float) cloudWritePos - back;
-    if (position < 0.0f)
-        position += (float) cloudSize;
-
-    const float pan = random.nextFloat() * juce::MathConstants<float>::halfPi;
-
-    voice->active    = true;
-    voice->readPos   = position;
-    voice->increment = ratio;
-    voice->envPhase  = 0.0f;
-    voice->envStep   = 1.0f / length;
-    voice->gainL     = std::cos (pan);
-    voice->gainR     = std::sin (pan);
-    // Higher grains carry more energy per pitch step; trim them so they don't pierce.
-    voice->level     = juce::jmin (1.0f, 1.0f / std::sqrt (ratio));
-}
-
-float DelayReverbProcessor::readCloud (size_t channel, float position) const
-{
-    if (position >= (float) cloudSize)
-        position -= (float) cloudSize;
-
-    const int i0 = (int) position;
-    const float frac = position - (float) i0;
-    const int i1 = (i0 + 1) % cloudSize;
-
-    const auto& buffer = cloudBuffers[channel];
-    return buffer[(size_t) i0] * (1.0f - frac) + buffer[(size_t) i1] * frac;
-}
-
 float DelayReverbProcessor::readDelay (size_t channel, float position) const
 {
     // Wrapping a tiny negative position can round up to exactly the buffer length; fold it back
@@ -379,14 +317,23 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     for (int ch = 0; ch < numChannels; ++ch)
         dryBuffer.copyFrom (ch, 0, buffer, ch, 0, numSamples);
 
-    const int requestedPreset = juce::jlimit (0, (int) presets.size() - 1, juce::roundToInt (params.preset->load()));
-    const float intensity    = juce::jlimit (0.0f, 1.0f, params.intensity->load());
-    const float glitch       = juce::jlimit (0.0f, 1.0f, params.glitch->load());
-    const bool freeze        = params.freeze->load() > 0.5f;
+    const bool presetSwapped = selectPreset();
+    const BlockState block   = prepareBlock (buffer, presetSwapped);
 
-    // A preset change dips the wet signal, swaps while it is quiet, then fades back in,
-    // so the tone filters, loop routing and reverb settings never jump audibly.
+    runEchoSection (block);   // delay, pitch shift, reverse, grains and the glitch triggers
+    runReverb (block);
+    runCrush (block);
+    runWetStage (block);      // width, auto-pan, rhythm gate, soft clip and the Mix blend
+}
+
+// A preset change dips the wet signal, swaps while it is quiet, then fades back in,
+// so the tone filters, loop routing and reverb settings never jump audibly.
+// Returns true on the block where the new preset takes over.
+bool DelayReverbProcessor::selectPreset()
+{
+    const int requestedPreset = juce::jlimit (0, (int) presets.size() - 1, juce::roundToInt (params.preset->load()));
     bool presetSwapped = false;
+
     if (currentPreset < 0)
     {
         currentPreset = requestedPreset;
@@ -407,8 +354,30 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     else
         duckSmooth.setTargetValue (1.0f);
 
-    const PresetInfo& preset = presets[(size_t) currentPreset];
+    return presetSwapped;
+}
 
+// Reads the knobs, sets every smoother's target and the reverb, and gathers the per-block values
+// the later stages need.
+DelayReverbProcessor::BlockState DelayReverbProcessor::prepareBlock (juce::AudioBuffer<float>& buffer, bool presetSwapped)
+{
+    BlockState b;
+    b.numSamples  = buffer.getNumSamples();
+    b.numChannels = juce::jmin (buffer.getNumChannels(), 2);
+    for (int ch = 0; ch < b.numChannels; ++ch)
+        b.channels[ch] = buffer.getWritePointer (ch);
+
+    const PresetInfo& preset = presets[(size_t) currentPreset];
+    b.preset = &preset;
+
+    const float intensity = juce::jlimit (0.0f, 1.0f, params.intensity->load());
+    const float glitch    = juce::jlimit (0.0f, 1.0f, params.glitch->load());
+    const bool freeze     = params.freeze->load() > 0.5f;
+    const float sr        = (float) currentSampleRate;
+
+    b.sr     = sr;
+    b.glitch = glitch;
+    b.freeze = freeze;
 
     // Intensity section.
     const float feedbackAmt = params.feedbackAmt->load();
@@ -417,22 +386,21 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     const float reverbAmt   = params.reverbAmt->load();
     const float cloudAmt    = params.cloudAmt->load();
     driftScale = 2.0f * params.driftAmt->load();
-
-    const float gs = params.grainSize->load();
-    grainMinSec = juce::jmap (gs, 0.02f, 0.15f);
-    grainMaxSec = juce::jmap (gs, 0.10f, 0.60f);
+    cloud.setGrainSize (params.grainSize->load());
 
     // Glitch section.
     const float stutterAmt = params.stutterAmt->load();
     const float gateAmt    = params.gateAmt->load();
-    const float crushAmt   = params.crushAmt->load();
+    b.crushAmt = params.crushAmt->load();
     const float ss         = params.stutterLen->load();
     stutterMinSec = juce::jmap (ss, 0.002f, 0.010f);
     stutterMaxSec = juce::jmap (ss, 0.020f, 0.100f);
 
-    const float sr = (float) currentSampleRate;
-    const float stutterChance = glitch * stutterAmt * 8.0f / sr;
-    const float gateChance    = glitch * gateAmt * 5.0f / sr;
+    b.stutterChance = glitch * stutterAmt * 8.0f / sr;
+    b.gateChance    = glitch * gateAmt * 5.0f / sr;
+    b.fastCoeff     = 1.0f - std::exp (-1.0f / (0.002f * sr)); // ~2 ms fades
+    b.fadeSamples   = 0.002f * sr;
+    b.density       = preset.cloudDensity;
 
     // Smoothed targets. Freeze holds the loop with a high feedback and mutes new input.
     feedbackSmooth.setTargetValue (juce::jlimit (0.0f, 0.95f, preset.feedback * intensity * feedbackAmt));
@@ -450,6 +418,7 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     panDepthSmooth.setTargetValue (juce::jlimit (0.0f, 1.0f, params.autoPan->load() * stereoMacro));
     widthSmooth.setTargetValue (juce::jlimit (0.0f, 2.0f, params.width->load()));
     mixSmooth.setTargetValue (juce::jlimit (0.0f, 1.0f, params.mix->load()));
+
     // Tempo: with Sync on, the echo time is a note length at the host's tempo (120 BPM if the host sends none).
     double tempo = 120.0;
     if (auto* playHead = getPlayHead())
@@ -474,10 +443,11 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         }
     }
 
-    const double beatsPerSample = tempo / (60.0 * currentSampleRate);
-    freeRunBeats = beatStart + numSamples * beatsPerSample;
-    const int rhythmPattern   = juce::jlimit (0, 3, juce::roundToInt (params.rhythmPattern->load()));
-    const float rhythmDepth   = juce::jlimit (0.0f, 1.0f, params.rhythmDepth->load());
+    b.beatStart      = beatStart;
+    b.beatsPerSample = tempo / (60.0 * currentSampleRate);
+    freeRunBeats     = beatStart + b.numSamples * b.beatsPerSample;
+    b.rhythmPattern  = juce::jlimit (0, 3, juce::roundToInt (params.rhythmPattern->load()));
+    b.rhythmDepth    = juce::jlimit (0.0f, 1.0f, params.rhythmDepth->load());
 
     const bool syncToTempo = params.tempoSync->load() > 0.5f;
     const int divisionIndex = juce::jlimit (0, 5, juce::roundToInt (params.division->load()));
@@ -507,13 +477,13 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     const bool usePitch    = std::abs (pitchSemis) > 0.01f;
     pitchMixSmooth.setTargetValue (usePitch ? 1.0f : 0.0f);
     const double ratio     = std::pow (2.0, pitchSemis / 12.0);
-    const float phaseStep  = (float) (-(ratio - 1.0) / (double) PitchShifter::windowSize);
+    b.phaseStep            = (float) (-(ratio - 1.0) / (double) PitchShifter::windowSize);
 
     // Generative drift: the room size slowly breathes on two sine LFOs.
     const float twoPi = juce::MathConstants<float>::twoPi;
     // Drift runs at a fixed slow rate, or one cycle per two bars when Tempo Sync is on.
     const float driftRateHz = syncToTempo ? (float) (tempo / 60.0 / 8.0) : 0.05f;
-    lfoPhase += twoPi * driftRateHz * (float) numSamples / sr;
+    lfoPhase += twoPi * driftRateHz * (float) b.numSamples / sr;
     while (lfoPhase > twoPi)
         lfoPhase -= twoPi;
 
@@ -538,270 +508,269 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         tailSeconds = freeze ? 30.0 : juce::jmin (30.0, echoTail + roomTail);
     }
 
-    const float fastCoeff   = 1.0f - std::exp (-1.0f / (0.002f * sr)); // ~2 ms fades
-    const float fadeSamples = 0.002f * sr;
-    const float density     = preset.cloudDensity;
-    // Longer grains overlap more and get louder; stretch the spawn interval to keep the
-    // average overlap the same as at the default Grain Size (average grain 0.2175 s).
-    const float grainLenScale = juce::jlimit (0.25f, 4.0f, 0.5f * (grainMinSec + grainMaxSec) / 0.2175f);
+    return b;
+}
 
-    float* channelData[2] = { nullptr, nullptr };
-    for (int ch = 0; ch < numChannels; ++ch)
-        channelData[ch] = buffer.getWritePointer (ch);
+// Advances every smoother by one sample.
+DelayReverbProcessor::SampleParams DelayReverbProcessor::nextSampleParams()
+{
+    SampleParams s;
+    s.feedback   = feedbackSmooth.getNextValue();
+    s.echoMix    = echoMixSmooth.getNextValue();
+    s.cloudLevel = cloudLevelSmooth.getNextValue();
+    s.delay      = delaySmooth.getNextValue();
+    s.pitchMix   = pitchMixSmooth.getNextValue();
+    s.inGain     = inputSmooth.getNextValue();
+    s.spread     = spreadSmooth.getNextValue();
+    s.cross      = bounceSmooth.getNextValue();
+    s.revMix     = reverseSmooth.getNextValue();
+    s.freezeMix  = freezeSmooth.getNextValue();
+    return s;
+}
 
-    for (int i = 0; i < numSamples; ++i)
+// Delay, pitch shift, reverse, grains and the glitch triggers, one sample at a time.
+void DelayReverbProcessor::runEchoSection (const BlockState& b)
+{
+    for (int i = 0; i < b.numSamples; ++i)
     {
-        const float feedback   = feedbackSmooth.getNextValue();
-        const float echoMix    = echoMixSmooth.getNextValue();
-        const float cloudLevel = cloudLevelSmooth.getNextValue();
-        const float delayF     = delaySmooth.getNextValue();
-        const float pitchMix   = pitchMixSmooth.getNextValue();
-        const float inGain     = inputSmooth.getNextValue();
-        const float spreadAmt  = spreadSmooth.getNextValue();
-        const float crossAmt   = bounceSmooth.getNextValue();
-        const float revMix     = reverseSmooth.getNextValue();
-        const float fz         = freezeSmooth.getNextValue();
+        const SampleParams s = nextSampleParams();
 
         float dry[2] = { 0.0f, 0.0f };
-        for (int ch = 0; ch < numChannels; ++ch)
+        for (int ch = 0; ch < b.numChannels; ++ch)
         {
-            dry[ch] = channelData[ch][i];
-            if (! freeze)
-                cloudBuffers[(size_t) ch][(size_t) cloudWritePos] = dry[ch];
+            dry[ch] = b.channels[ch][i];
+            if (! b.freeze)
+                cloud.record ((size_t) ch, dry[ch]);
         }
+
+        applyGlitch (b, dry);
 
         // Bounce feeds the echo input from the left only (mono sum), so echoes truly alternate
         // even for centred or mono sources.
         float delayIn[2] = { 0.0f, 0.0f };
-
-        // Glitch triggers.
-        float gateTarget = 1.0f;
-        bool inStutter = false;
-
-        if (glitch > 0.0f)
-        {
-            if (stutterRemaining > 0)
-            {
-                --stutterRemaining;
-                inStutter = true;
-            }
-            else if (random.nextFloat() < stutterChance)
-            {
-                stutterLength    = juce::jmax (1, juce::roundToInt (juce::jmap (random.nextFloat(), stutterMinSec, stutterMaxSec) * sr));
-                stutterRemaining = stutterLength * random.nextInt (juce::Range<int> (2, 9));
-                stutterStart     = (cloudWritePos - stutterLength + 1 + cloudSize) % cloudSize;
-                stutterOffset    = 0;
-            }
-
-            if (gateRemaining > 0)
-            {
-                --gateRemaining;
-                gateTarget = 0.0f;
-            }
-            else if (random.nextFloat() < gateChance)
-            {
-                gateRemaining = juce::roundToInt (juce::jmap (random.nextFloat(), 0.01f, 0.06f) * sr);
-                gateTarget = 0.0f;
-            }
-        }
-
-        // Stutter slice with short fades at each repeat's start and end, so the loop never clicks.
-        if (inStutter)
-        {
-            const float edge = juce::jmin (fadeSamples, 0.5f * (float) stutterLength);
-            const float off  = (float) stutterOffset;
-            const float env  = juce::jlimit (0.0f, 1.0f,
-                                             juce::jmin (off / edge, ((float) stutterLength - 1.0f - off) / edge));
-
-            for (int ch = 0; ch < numChannels; ++ch)
-                lastSlice[(size_t) ch] = cloudBuffers[(size_t) ch][(size_t) ((stutterStart + stutterOffset) % cloudSize)] * env;
-
-            stutterOffset = (stutterOffset + 1) % stutterLength;
-        }
-
-        // Crossfade into and out of the stutter, and smooth the gate, so nothing switches instantly.
-        stutterMix += ((inStutter ? 1.0f : 0.0f) - stutterMix) * fastCoeff;
-        gateGain   += (gateTarget - gateGain) * fastCoeff;
-
-        for (int ch = 0; ch < numChannels; ++ch)
-            dry[ch] = dry[ch] * (1.0f - stutterMix) + lastSlice[(size_t) ch] * stutterMix;
-
-        if (numChannels == 2)
+        if (b.numChannels == 2)
         {
             const float mono = 0.5f * (dry[0] + dry[1]);
-            delayIn[0] = dry[0] * (1.0f - crossAmt) + mono * crossAmt;
-            delayIn[1] = dry[1] * (1.0f - crossAmt);
+            delayIn[0] = dry[0] * (1.0f - s.cross) + mono * s.cross;
+            delayIn[1] = dry[1] * (1.0f - s.cross);
         }
         else
             delayIn[0] = dry[0];
 
-        // Sum active grains.
+        // Sum active grains, then schedule new ones at random intervals; density sets how often.
         float grainOut[2] = { 0.0f, 0.0f };
-        for (auto& grain : grains)
-        {
-            if (! grain.active)
-                continue;
+        cloud.render (b.numChannels, grainOut);
+        cloud.schedule (b.preset->grainPitches, b.density, random);
 
-            const float env    = std::sin (juce::MathConstants<float>::pi * grain.envPhase);
-            const float window = env * env;
+        runEchoLoop (b, i, s, dry, delayIn, grainOut);
 
-            for (int ch = 0; ch < numChannels; ++ch)
-            {
-                const float gain = numChannels == 1 ? 0.7f : (ch == 0 ? grain.gainL : grain.gainR);
-                grainOut[ch] += window * gain * grain.level * readCloud ((size_t) ch, grain.readPos);
-            }
-
-            grain.readPos += grain.increment;
-            if (grain.readPos >= (float) cloudSize)
-                grain.readPos -= (float) cloudSize;
-
-            grain.envPhase += grain.envStep;
-            if (grain.envPhase >= 1.0f)
-                grain.active = false;
-        }
-
-        // Schedule new grains at random intervals; density sets how often.
-        if (density > 0.0f && --grainCountdown <= 0)
-        {
-            spawnGrain (preset);
-            const float interval = juce::jmap (random.nextFloat(), 0.04f, 0.25f) * sr * grainLenScale / density;
-            grainCountdown = juce::jmax (1, juce::roundToInt (interval));
-        }
-
-        float echo[2]   = { 0.0f, 0.0f };
-        float fb[2]     = { 0.0f, 0.0f };
-        float held[2]   = { 0.0f, 0.0f };   // untouched delay read, recirculated while frozen
-        float revOut[2] = { 0.0f, 0.0f };
-
-        // The pitch shifter delays the loop signal. Take the feedback from a tap that much earlier so
-        // every repeat still lands on the grid (Tempo Sync stays in time); the echo output tap is unchanged.
-        const float loopLatency = pitchMix * PitchShifter::averageLatency;
-        const bool reverseOn    = revMix > 0.0001f;
-        const float bufF        = (float) bufferSize;
-        auto wrapPos = [bufF] (float p) { return p < 0.0f ? p + bufF : p; };
-
-        for (int ch = 0; ch < numChannels; ++ch)
-        {
-            // Spread: the right channel's echo time is stretched, so echoes spread across the stereo field.
-            // Freeze removes it so the locked delay stays a whole number of samples.
-            const float chDelay = juce::jmin (bufF - 2.0f,
-                                              delayF * (ch == 1 ? 1.0f + 0.3f * spreadAmt * (1.0f - fz) : 1.0f));
-
-            // Output tap: read the delay line at a fractional, smoothly moving position.
-            const float outRaw = readDelay ((size_t) ch, wrapPos ((float) writePos - chDelay));
-            const float toned  = toneFilters[(size_t) ch].processSample (outRaw);
-
-            // Loop tap.
-            const float loopRaw   = readDelay ((size_t) ch, wrapPos ((float) writePos - juce::jmax (1.0f, chDelay - loopLatency)));
-            const float loopToned = loopToneFilters[(size_t) ch].processSample (loopRaw);
-
-            // The tone filter is applied to the output. Dark presets also keep it in the loop, since a
-            // low-pass only ever cuts. Bright presets feed back the raw signal: a high shelf inside the
-            // loop boosts the highs on every repeat, which made the highs build up and clash.
-            // The glitch gate only mutes what you hear; it no longer erases the loop.
-            const float loopIn = preset.dark ? loopToned : loopRaw;
-            echo[ch] = toned * gateGain;
-            held[ch] = outRaw;
-
-            // Shifter always runs so its buffer stays filled; pitchMix fades it in and out.
-            const float shifted = shifters[(size_t) ch].process (loopIn, phaseStep);
-            fb[ch] = loopIn * (1.0f - pitchMix) + shifted * pitchMix;
-
-            // Reverse echo: two crossfaded heads play the recent delay window backwards.
-            // The window is kept inside the delay line, and the result gets the same tone as the forward echo.
-            float& t = revPhase[(size_t) ch];
-            const float window = juce::jmax (1.0f, juce::jmin (chDelay, bufF - 2.0f - chDelay));
-            t += 1.0f;
-            if (t >= window)
-                t = std::fmod (t, window);
-
-            float reversed = 0.0f;
-            if (reverseOn)
-            {
-                for (int head = 0; head < 2; ++head)
-                {
-                    float u = t + 0.5f * window * (float) head;
-                    if (u >= window)
-                        u -= window;
-
-                    const float s = std::sin (juce::MathConstants<float>::pi * u / window);
-                    reversed += s * s * readDelay ((size_t) ch, wrapPos ((float) writePos - chDelay - u));
-                }
-            }
-            revOut[ch] = reverseToneFilters[(size_t) ch].processSample (reversed) * gateGain;
-        }
-
-        // Write feedback (ping-pong crosses channels) through a soft limiter so high feedback stays stable.
-        for (int ch = 0; ch < numChannels; ++ch)
-        {
-            // Bounce: blend each channel's feedback with the opposite channel's.
-            const float source = numChannels == 2 ? fb[ch] * (1.0f - crossAmt) + fb[1 - ch] * crossAmt
-                                                  : fb[ch];
-
-            const float conditioned = loopLowPass[(size_t) ch].processSample (loopHighPass[(size_t) ch].processSample (source));
-            const float looped      = std::tanh (conditioned * feedback);
-
-            // Freeze crossfades to a lossless loop: the raw delay read goes straight back in at unity gain
-            // (no filters, pitch shift or limiter), and new input is muted.
-            const float written = looped * (1.0f - fz) + held[ch] * fz;
-            delayBuffers[(size_t) ch][(size_t) writePos] = delayIn[ch] * inGain + written;
-
-            // Reverse crossfades the echoes between forward and backwards playback.
-            const float echoOut = echo[ch] * (1.0f - revMix) + revOut[ch] * revMix;
-
-            channelData[ch][i] = dry[ch] * (1.0f - echoMix)
-                                 + echoOut * echoMix
-                                 + grainOut[ch] * cloudLevel;
-        }
-
-        writePos      = (writePos + 1) % bufferSize;
-        if (! freeze)
-            cloudWritePos = (cloudWritePos + 1) % cloudSize;
+        writePos = (writePos + 1) % bufferSize;
+        if (! b.freeze)
+            cloud.advance();
     }
+}
 
-    if (numChannels == 2)
-        reverb.processStereo (channelData[0], channelData[1], numSamples);
-    else
-        reverb.processMono (channelData[0], numSamples);
+// Glitch triggers: random stutter and gate bursts. Replaces dry[] with the stutter slice while one plays.
+void DelayReverbProcessor::applyGlitch (const BlockState& b, float* dry)
+{
+    float gateTarget = 1.0f;
+    bool inStutter = false;
 
-    // Glitch crush: occasional bursts of sample-and-hold plus bit reduction on the output,
-    // like the stutter and gate. Glitch sets how crushed a burst is, Crush how often they happen.
+    if (b.glitch > 0.0f)
     {
-        const float crushChance = glitch * crushAmt * 3.0f / sr;
-        const float levels      = std::exp2 (16.0f - 11.0f * glitch);
-        const int holdSamples   = 1 + juce::roundToInt (glitch * 10.0f * sr / 44100.0f); // same pitch of grit at any rate
-
-        for (int i = 0; i < numSamples; ++i)
+        if (stutterRemaining > 0)
         {
-            if (crushRemaining > 0)
-                --crushRemaining;
-            else if (glitch > 0.0f && random.nextFloat() < crushChance)
-                crushRemaining = juce::roundToInt (juce::jmap (random.nextFloat(), 0.05f, 0.3f) * sr);
+            --stutterRemaining;
+            inStutter = true;
+        }
+        else if (random.nextFloat() < b.stutterChance)
+        {
+            stutterLength    = juce::jmax (1, juce::roundToInt (juce::jmap (random.nextFloat(), stutterMinSec, stutterMaxSec) * b.sr));
+            stutterRemaining = stutterLength * random.nextInt (juce::Range<int> (2, 9));
+            stutterStart     = (cloud.writePosition() - stutterLength + 1 + cloud.size()) % cloud.size();
+            stutterOffset    = 0;
+        }
 
-            crushEnv += ((crushRemaining > 0 ? 1.0f : 0.0f) - crushEnv) * fastCoeff;
-            if (crushEnv < 0.0001f)
-                continue;
-
-            for (int ch = 0; ch < numChannels; ++ch)
-            {
-                const float x = channelData[ch][i];
-
-                if (crushCounter[(size_t) ch] == 0)
-                    crushHeld[(size_t) ch] = std::round (x * levels) / levels;
-
-                crushCounter[(size_t) ch] = (crushCounter[(size_t) ch] + 1) % holdSamples;
-                channelData[ch][i] = x + (crushHeld[(size_t) ch] - x) * 0.9f * crushEnv;
-            }
+        if (gateRemaining > 0)
+        {
+            --gateRemaining;
+            gateTarget = 0.0f;
+        }
+        else if (random.nextFloat() < b.gateChance)
+        {
+            gateRemaining = juce::roundToInt (juce::jmap (random.nextFloat(), 0.01f, 0.06f) * b.sr);
+            gateTarget = 0.0f;
         }
     }
 
-    // Width (mid/side), Auto-Pan and the rhythm gate shape the wet signal only, so Mix 0 is a clean
-    // bypass. The soft clipper also sits on the wet signal, leaving the dry path untouched.
+    // Stutter slice with short fades at each repeat's start and end, so the loop never clicks.
+    if (inStutter)
+    {
+        const float edge = juce::jmin (b.fadeSamples, 0.5f * (float) stutterLength);
+        const float off  = (float) stutterOffset;
+        const float env  = juce::jlimit (0.0f, 1.0f,
+                                         juce::jmin (off / edge, ((float) stutterLength - 1.0f - off) / edge));
+
+        for (int ch = 0; ch < b.numChannels; ++ch)
+            lastSlice[(size_t) ch] = cloud.at ((size_t) ch, (stutterStart + stutterOffset) % cloud.size()) * env;
+
+        stutterOffset = (stutterOffset + 1) % stutterLength;
+    }
+
+    // Crossfade into and out of the stutter, and smooth the gate, so nothing switches instantly.
+    stutterMix += ((inStutter ? 1.0f : 0.0f) - stutterMix) * b.fastCoeff;
+    gateGain   += (gateTarget - gateGain) * b.fastCoeff;
+
+    for (int ch = 0; ch < b.numChannels; ++ch)
+        dry[ch] = dry[ch] * (1.0f - stutterMix) + lastSlice[(size_t) ch] * stutterMix;
+}
+
+// The echo loop for one sample: read the delay line, tone, pitch shift, reverse, write the feedback
+// back, and mix echoes and grains with the dry signal into the output.
+void DelayReverbProcessor::runEchoLoop (const BlockState& b, int i, const SampleParams& s,
+                                        const float* dry, const float* delayIn, const float* grainOut)
+{
+    const PresetInfo& preset = *b.preset;
+    const float fz = s.freezeMix;
+
+    float echo[2]   = { 0.0f, 0.0f };
+    float fb[2]     = { 0.0f, 0.0f };
+    float held[2]   = { 0.0f, 0.0f };   // untouched delay read, recirculated while frozen
+    float revOut[2] = { 0.0f, 0.0f };
+
+    // The pitch shifter delays the loop signal. Take the feedback from a tap that much earlier so
+    // every repeat still lands on the grid (Tempo Sync stays in time); the echo output tap is unchanged.
+    const float loopLatency = s.pitchMix * PitchShifter::averageLatency;
+    const bool reverseOn    = s.revMix > 0.0001f;
+    const float bufF        = (float) bufferSize;
+    auto wrapPos = [bufF] (float p) { return p < 0.0f ? p + bufF : p; };
+
+    for (int ch = 0; ch < b.numChannels; ++ch)
+    {
+        // Spread: the right channel's echo time is stretched, so echoes spread across the stereo field.
+        // Freeze removes it so the locked delay stays a whole number of samples.
+        const float chDelay = juce::jmin (bufF - 2.0f,
+                                          s.delay * (ch == 1 ? 1.0f + 0.3f * s.spread * (1.0f - fz) : 1.0f));
+
+        // Output tap: read the delay line at a fractional, smoothly moving position.
+        const float outRaw = readDelay ((size_t) ch, wrapPos ((float) writePos - chDelay));
+        const float toned  = toneFilters[(size_t) ch].processSample (outRaw);
+
+        // Loop tap.
+        const float loopRaw   = readDelay ((size_t) ch, wrapPos ((float) writePos - juce::jmax (1.0f, chDelay - loopLatency)));
+        const float loopToned = loopToneFilters[(size_t) ch].processSample (loopRaw);
+
+        // The tone filter is applied to the output. Dark presets also keep it in the loop, since a
+        // low-pass only ever cuts. Bright presets feed back the raw signal: a high shelf inside the
+        // loop boosts the highs on every repeat, which made the highs build up and clash.
+        // The glitch gate only mutes what you hear; it no longer erases the loop.
+        const float loopIn = preset.dark ? loopToned : loopRaw;
+        echo[ch] = toned * gateGain;
+        held[ch] = outRaw;
+
+        // Shifter always runs so its buffer stays filled; pitchMix fades it in and out.
+        const float shifted = shifters[(size_t) ch].process (loopIn, b.phaseStep);
+        fb[ch] = loopIn * (1.0f - s.pitchMix) + shifted * s.pitchMix;
+
+        // Reverse echo: two crossfaded heads play the recent delay window backwards.
+        // The window is kept inside the delay line, and the result gets the same tone as the forward echo.
+        float& t = revPhase[(size_t) ch];
+        const float window = juce::jmax (1.0f, juce::jmin (chDelay, bufF - 2.0f - chDelay));
+        t += 1.0f;
+        if (t >= window)
+            t = std::fmod (t, window);
+
+        float reversed = 0.0f;
+        if (reverseOn)
+        {
+            for (int head = 0; head < 2; ++head)
+            {
+                float u = t + 0.5f * window * (float) head;
+                if (u >= window)
+                    u -= window;
+
+                const float sn = std::sin (juce::MathConstants<float>::pi * u / window);
+                reversed += sn * sn * readDelay ((size_t) ch, wrapPos ((float) writePos - chDelay - u));
+            }
+        }
+        revOut[ch] = reverseToneFilters[(size_t) ch].processSample (reversed) * gateGain;
+    }
+
+    // Write feedback (ping-pong crosses channels) through a soft limiter so high feedback stays stable.
+    for (int ch = 0; ch < b.numChannels; ++ch)
+    {
+        // Bounce: blend each channel's feedback with the opposite channel's.
+        const float source = b.numChannels == 2 ? fb[ch] * (1.0f - s.cross) + fb[1 - ch] * s.cross
+                                                : fb[ch];
+
+        const float conditioned = loopLowPass[(size_t) ch].processSample (loopHighPass[(size_t) ch].processSample (source));
+        const float looped      = std::tanh (conditioned * s.feedback);
+
+        // Freeze crossfades to a lossless loop: the raw delay read goes straight back in at unity gain
+        // (no filters, pitch shift or limiter), and new input is muted.
+        const float written = looped * (1.0f - fz) + held[ch] * fz;
+        delayBuffers[(size_t) ch][(size_t) writePos] = delayIn[ch] * s.inGain + written;
+
+        // Reverse crossfades the echoes between forward and backwards playback.
+        const float echoOut = echo[ch] * (1.0f - s.revMix) + revOut[ch] * s.revMix;
+
+        b.channels[ch][i] = dry[ch] * (1.0f - s.echoMix)
+                            + echoOut * s.echoMix
+                            + grainOut[ch] * s.cloudLevel;
+    }
+}
+
+void DelayReverbProcessor::runReverb (const BlockState& b)
+{
+    if (b.numChannels == 2)
+        reverb.processStereo (b.channels[0], b.channels[1], b.numSamples);
+    else
+        reverb.processMono (b.channels[0], b.numSamples);
+}
+
+// Glitch crush: occasional bursts of sample-and-hold plus bit reduction on the output,
+// like the stutter and gate. Glitch sets how crushed a burst is, Crush how often they happen.
+void DelayReverbProcessor::runCrush (const BlockState& b)
+{
+    const float crushChance = b.glitch * b.crushAmt * 3.0f / b.sr;
+    const float levels      = std::exp2 (16.0f - 11.0f * b.glitch);
+    const int holdSamples   = 1 + juce::roundToInt (b.glitch * 10.0f * b.sr / 44100.0f); // same pitch of grit at any rate
+
+    for (int i = 0; i < b.numSamples; ++i)
+    {
+        if (crushRemaining > 0)
+            --crushRemaining;
+        else if (b.glitch > 0.0f && random.nextFloat() < crushChance)
+            crushRemaining = juce::roundToInt (juce::jmap (random.nextFloat(), 0.05f, 0.3f) * b.sr);
+
+        crushEnv += ((crushRemaining > 0 ? 1.0f : 0.0f) - crushEnv) * b.fastCoeff;
+        if (crushEnv < 0.0001f)
+            continue;
+
+        for (int ch = 0; ch < b.numChannels; ++ch)
+        {
+            const float x = b.channels[ch][i];
+
+            if (crushCounter[(size_t) ch] == 0)
+                crushHeld[(size_t) ch] = std::round (x * levels) / levels;
+
+            crushCounter[(size_t) ch] = (crushCounter[(size_t) ch] + 1) % holdSamples;
+            b.channels[ch][i] = x + (crushHeld[(size_t) ch] - x) * 0.9f * crushEnv;
+        }
+    }
+}
+
+// Width (mid/side), Auto-Pan and the rhythm gate shape the wet signal only, so Mix 0 is a clean
+// bypass. The soft clipper also sits on the wet signal, leaving the dry path untouched.
+void DelayReverbProcessor::runWetStage (const BlockState& b)
+{
+    const float twoPi = juce::MathConstants<float>::twoPi;
+
     const float* dryData[2] = { nullptr, nullptr };
-    for (int ch = 0; ch < numChannels; ++ch)
+    for (int ch = 0; ch < b.numChannels; ++ch)
         dryData[ch] = dryBuffer.getReadPointer (ch);
 
-    for (int i = 0; i < numSamples; ++i)
+    for (int i = 0; i < b.numSamples; ++i)
     {
         const float wetAmount = mixSmooth.getNextValue();
         const float width     = widthSmooth.getNextValue();
@@ -809,16 +778,16 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         const float duck      = duckSmooth.getNextValue();
 
         // Rhythm gate on the wet signal: 16 steps per bar, smoothed so the steps don't click.
-        const double beat = beatStart + i * beatsPerSample;
+        const double beat = b.beatStart + i * b.beatsPerSample;
         const int step = ((int) std::floor (beat * 4.0)) & 15;
-        const float open = rhythmPatterns[rhythmPattern][step] ? 1.0f : 0.0f;
-        rhythmGain += ((1.0f - rhythmDepth * (1.0f - open)) - rhythmGain) * fastCoeff;
+        const float open = rhythmPatterns[b.rhythmPattern][step] ? 1.0f : 0.0f;
+        rhythmGain += ((1.0f - b.rhythmDepth * (1.0f - open)) - rhythmGain) * b.fastCoeff;
 
         float wet[2] = { 0.0f, 0.0f };
-        for (int ch = 0; ch < numChannels; ++ch)
-            wet[ch] = channelData[ch][i];
+        for (int ch = 0; ch < b.numChannels; ++ch)
+            wet[ch] = b.channels[ch][i];
 
-        if (numChannels == 2)
+        if (b.numChannels == 2)
         {
             const float mid  = 0.5f * (wet[0] + wet[1]);
             const float side = 0.5f * (wet[0] - wet[1]) * width;
@@ -826,7 +795,7 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             wet[1] = mid - side;
 
             // Auto-Pan: a slow sweep from left to right, equal-power, unity at centre.
-            panPhase += twoPi * 0.2f / sr;
+            panPhase += twoPi * 0.2f / b.sr;
             if (panPhase > twoPi)
                 panPhase -= twoPi;
 
@@ -836,9 +805,9 @@ void DelayReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             wet[1] *= std::sin (theta) * juce::MathConstants<float>::sqrt2;
         }
 
-        for (int ch = 0; ch < numChannels; ++ch)
-            channelData[ch][i] = dryData[ch][i] * (1.0f - wetAmount)
-                                 + softClip (wet[ch] * rhythmGain * duck) * wetAmount;
+        for (int ch = 0; ch < b.numChannels; ++ch)
+            b.channels[ch][i] = dryData[ch][i] * (1.0f - wetAmount)
+                                + softClip (wet[ch] * rhythmGain * duck) * wetAmount;
     }
 }
 
