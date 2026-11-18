@@ -73,43 +73,34 @@ namespace ui
             g.fillRect (juce::Rectangle<float> (6.0f, 6.0f).withCentre (centre));
         }
 
-        // On/off switch: a square-edged track with a sliding block, lit in the section colour when on.
+        // On/off button: a square pad that lights up in the section colour when on.
         void drawToggleButton (juce::Graphics& g, juce::ToggleButton& button,
                                bool highlighted, bool /*down*/) override
         {
             const bool on = button.getToggleState();
             const auto accent = button.findColour (juce::ToggleButton::tickColourId);
-            const auto b = button.getLocalBounds().toFloat().reduced (2.0f);
-
-            // Track: glows faintly when on.
-            g.setColour (on ? accent.withAlpha (0.18f) : backgroundColour);
-            g.fillRect (b);
-            g.setColour (on ? accent : boxOutline.brighter (highlighted ? 0.6f : 0.3f));
-            g.drawRect (b, 2.0f);
-
-            // Block slides between the left (off) and right (on) halves.
-            const float pad = 4.0f;
-            const float half = b.getWidth() * 0.5f;
-            auto block = juce::Rectangle<float> (b.getX() + (on ? half : 0.0f), b.getY(), half, b.getHeight())
-                             .reduced (pad);
+            const auto b = button.getLocalBounds().toFloat().reduced (3.0f);
 
             if (on)
             {
                 g.setColour (accent.withAlpha (0.25f));
-                g.fillRect (block.expanded (2.0f));
+                g.fillRect (b.expanded (2.0f));
             }
 
-            g.setColour (on ? accent : boxOutline.brighter (0.4f));
-            g.fillRect (block);
+            g.setColour (on ? accent : backgroundColour);
+            g.fillRect (b);
+            g.setColour (on ? accent : boxOutline.brighter (highlighted ? 0.6f : 0.3f));
+            g.drawRect (b, 2.0f);
 
-            // Labels: the lit side is dark text on the block, the other side is dim text.
-            g.setFont (mono (12.0f));
-            auto offHalf = b.withWidth (half);
-            auto onHalf  = b.withTrimmedLeft (half);
-            g.setColour (on ? textColour.withAlpha (0.35f) : backgroundColour);
-            g.drawText ("OFF", offHalf, juce::Justification::centred, false);
-            g.setColour (on ? backgroundColour : textColour.withAlpha (0.35f));
-            g.drawText ("ON", onHalf, juce::Justification::centred, false);
+            // Status lamp in the top-centre, then the word below it.
+            const auto lamp = juce::Rectangle<float> (8.0f, 8.0f).withCentre ({ b.getCentreX(), b.getY() + b.getHeight() * 0.3f });
+            g.setColour (on ? backgroundColour : boxOutline.brighter (0.4f));
+            g.fillRect (lamp);
+
+            g.setFont (mono (13.0f));
+            g.setColour (on ? backgroundColour : textColour.withAlpha (0.6f));
+            g.drawText (on ? "ON" : "OFF", b.withTrimmedTop (b.getHeight() * 0.45f),
+                        juce::Justification::centred, false);
         }
     };
 
@@ -376,7 +367,10 @@ namespace ui
                 slider->setBounds (area);
 
             if (toggle != nullptr)
-                toggle->setBounds (area.withSizeKeepingCentre (120, 36));
+            {
+                const int side = juce::jmin (64, area.getWidth(), area.getHeight());
+                toggle->setBounds (area.withSizeKeepingCentre (side, side));
+            }
         }
 
     private:
