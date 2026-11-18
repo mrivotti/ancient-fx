@@ -72,6 +72,36 @@ namespace ui
             g.drawLine (juce::Line<float> (centre, centre.getPointOnCircumference (radius * 0.6f, angle)), 3.0f);
             g.fillRect (juce::Rectangle<float> (6.0f, 6.0f).withCentre (centre));
         }
+
+        // On/off button: a square pad that lights up in the section colour when on.
+        void drawToggleButton (juce::Graphics& g, juce::ToggleButton& button,
+                               bool highlighted, bool /*down*/) override
+        {
+            const bool on = button.getToggleState();
+            const auto accent = button.findColour (juce::ToggleButton::tickColourId);
+            const auto b = button.getLocalBounds().toFloat().reduced (3.0f);
+
+            if (on)
+            {
+                g.setColour (accent.withAlpha (0.25f));
+                g.fillRect (b.expanded (2.0f));
+            }
+
+            g.setColour (on ? accent : backgroundColour);
+            g.fillRect (b);
+            g.setColour (on ? accent : boxOutline.brighter (highlighted ? 0.6f : 0.3f));
+            g.drawRect (b, 2.0f);
+
+            // Status lamp in the top-centre, then the word below it.
+            const auto lamp = juce::Rectangle<float> (8.0f, 8.0f).withCentre ({ b.getCentreX(), b.getY() + b.getHeight() * 0.3f });
+            g.setColour (on ? backgroundColour : boxOutline.brighter (0.4f));
+            g.fillRect (lamp);
+
+            g.setFont (mono (13.0f));
+            g.setColour (on ? backgroundColour : textColour.withAlpha (0.6f));
+            g.drawText (on ? "ON" : "OFF", b.withTrimmedTop (b.getHeight() * 0.45f),
+                        juce::Justification::centred, false);
+        }
     };
 
     // A square box with a double border and optional centred text. Also used as a background for controls.
@@ -247,7 +277,7 @@ namespace ui
 
             if (spec.isToggle)
             {
-                toggle = std::make_unique<juce::ToggleButton> ("ON");
+                toggle = std::make_unique<juce::ToggleButton>();
                 toggle->setColour (juce::ToggleButton::textColourId, textColour);
                 toggle->setColour (juce::ToggleButton::tickColourId, spec.colour);
                 buttonAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (apvts, spec.paramId, *toggle);
@@ -337,7 +367,10 @@ namespace ui
                 slider->setBounds (area);
 
             if (toggle != nullptr)
-                toggle->setBounds (area.withSizeKeepingCentre (110, 30));
+            {
+                const int side = juce::jmin (64, area.getWidth(), area.getHeight());
+                toggle->setBounds (area.withSizeKeepingCentre (side, side));
+            }
         }
 
     private:

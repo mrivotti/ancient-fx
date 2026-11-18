@@ -4,10 +4,14 @@ A creative delay, reverb and glitch effect plugin (VST3, AU, and standalone) bui
 
 ## Sections
 
-- **Intensity:** Feedback, Echo, Pitch, Reverb, Cloud, Drift and Grain Size. Each scales its part of the selected preset.
-- **Main:** Intensity and Glitch macros, plus Mix (dry/wet).
-- **Glitch:** Stutter, Gate, Crush and Stutter Length.
-- **Stereo:** Width, Spread, Bounce and Auto-Pan.
+- **Intensity:** Feedback, Echo, Pitch, Reverb, Cloud, Drift, Grain Size and Reverse. Each scales its part of the selected preset. Reverse plays the echoes backwards.
+- **Main:** Intensity and Glitch macros, Stereo, Sync on/off, plus Mix (dry/wet). Mix at 0 is a clean bypass.
+- **Glitch:** Stutter, Gate, Crush, Stutter Length, Rhythm, Pattern and Freeze.
+  - Gate mutes the output in bursts without erasing the loop.
+  - Rhythm is a gate that follows a step pattern (Pump, Offbeat, Stutter or Syncop). Its depth sets how deep the gaps go. It follows the host tempo and keeps running when the host is stopped.
+  - Freeze holds what is in the delay and cloud as a lossless loop and stops new input. Turn it off to resume.
+- **Stereo:** Width, Spread, Bounce (ping-pong) and Auto-Pan.
+- **Sync:** when Sync is on, the delay time follows the host tempo. Division sets the note length: 1/16, dotted 1/8, 1/8, 1/4, 1/2 or 1 bar. Notes that are too long for the delay buffer are halved, and the pitch shifter's latency is compensated.
 
 Pick a preset from the dropdown at the top. Twenty-two presets are included: eleven bright, eleven dark. The last six are calm presets with slow echoes and soft, warm rooms.
 
@@ -42,4 +46,5 @@ cmake --build build --target AncientFxTests
 - `CMakeLists.txt`: build setup, fetches JUCE 8.0.4
 - `Source/PluginProcessor.*`: delay, pitch shifter, granular cloud, glitch engine, stereo processing and parameters
 - `Source/PluginEditor.*`: the window and its sections
+- `Source/AncientUI.h`: look and feel, title, scanline overlay, and the knob cell and page components
 - `Tests/RenderTests.cpp`: offline render tests (build with `-DAF_TESTS=ON`)
