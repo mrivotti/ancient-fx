@@ -102,7 +102,7 @@ namespace ui
             g.setColour (boxOutline.interpolatedWith (accent, 0.15f + 0.6f * v));
             ancient::theme::outlineSurface (g, b, 1.0f);
 
-            if (ancient::theme::skin().radius <= 0.0f)   // brackets suit square corners only
+            if (ancient::theme::squareCorners())   // brackets suit square corners only
             {
                 // Corner brackets in the section colour, brighter at high values.
                 g.setColour (accent.withAlpha (0.45f + 0.55f * v));
