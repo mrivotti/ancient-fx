@@ -1,252 +1,30 @@
 #pragma once
 
+#include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "Theme.h"
 
-// Visual theme: an old, bugged, glitching CRT terminal.
+// The interface is drawn in the current skin (see Theme.h). These names stay as short aliases for its colours,
+// and always read the skin that is applied now.
 namespace ui
 {
-    inline const juce::Colour backgroundColour { 0xff070a06 };
-    inline const juce::Colour boxColour        { 0xff0f1810 };
-    inline const juce::Colour boxOutline       { 0xff2d4d36 };
-    inline const juce::Colour textColour       { 0xffc8ffd4 };
-    inline const juce::Colour phosphorColour   { 0xff7dff9a }; // Main section, title
-    inline const juce::Colour accentColour     { 0xffffb13b }; // Intensity section (amber)
-    inline const juce::Colour glitchColour     { 0xffff3d6b }; // Glitch section (red)
-    inline const juce::Colour stereoColour     { 0xff38f0ff }; // Stereo section (cyan)
-    inline const juce::Colour tempoColour      { 0xffb47aff }; // Sync section (purple)
-    inline const juce::Colour mixColour        { 0xff7dff9a }; // Mix knob (phosphor)
+    inline const juce::Colour& backgroundColour = ancient::theme::background;
+    inline const juce::Colour& boxColour        = ancient::theme::box;
+    inline const juce::Colour& boxOutline       = ancient::theme::boxOutline;
+    inline const juce::Colour& textColour       = ancient::theme::text;
+    inline const juce::Colour& phosphorColour   = ancient::theme::phosphor; // Main section, title
+    inline const juce::Colour& accentColour     = ancient::theme::amber;    // Intensity section
+    inline const juce::Colour& glitchColour     = ancient::theme::glitch;   // Glitch section
+    inline const juce::Colour& stereoColour     = ancient::theme::cyan;     // Stereo section
+    inline const juce::Colour& tempoColour      = ancient::theme::purple;   // Sync section
+    inline const juce::Colour& mixColour        = ancient::theme::phosphor; // Mix knob
 
-    inline juce::Font mono (float size, bool bold = true)
-    {
-        return juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(),
-                                              size,
-                                              bold ? juce::Font::bold : juce::Font::plain));
-    }
+    using AncientLookAndFeel = ancient::theme::LookAndFeel;
+    using Box                = ancient::theme::Box;
+    using GlitchTitle        = ancient::theme::GlitchTitle;
+    using ScanlineOverlay    = ancient::theme::ScanlineOverlay;
 
-    // Look and feel: tick-mark knobs with block pointers and monospace text.
-    class AncientLookAndFeel : public juce::LookAndFeel_V4
-    {
-    public:
-        AncientLookAndFeel()
-        {
-            setColour (juce::ComboBox::backgroundColourId, boxColour.brighter (0.05f));
-            setColour (juce::ComboBox::textColourId, textColour);
-            setColour (juce::ComboBox::outlineColourId, boxOutline.brighter (0.2f));
-            setColour (juce::ComboBox::arrowColourId, phosphorColour);
-
-            setColour (juce::PopupMenu::backgroundColourId, boxColour);
-            setColour (juce::PopupMenu::textColourId, textColour);
-            setColour (juce::PopupMenu::highlightedBackgroundColourId, phosphorColour.withAlpha (0.25f));
-            setColour (juce::PopupMenu::highlightedTextColourId, textColour);
-        }
-
-        juce::Font getComboBoxFont (juce::ComboBox&) override { return mono (14.0f); }
-        juce::Font getPopupMenuFont() override { return mono (14.0f); }
-
-        void drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
-                               float sliderPos, float startAngle, float endAngle,
-                               juce::Slider& slider) override
-        {
-            auto bounds = juce::Rectangle<float> ((float) x, (float) y, (float) width, (float) height).reduced (4.0f);
-            const auto centre = bounds.getCentre();
-            const float radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
-            const auto accent = slider.findColour (juce::Slider::rotarySliderFillColourId);
-            const float angle = startAngle + sliderPos * (endAngle - startAngle);
-
-            // Ring of ticks, lit up to the current value.
-            const int ticks = 28;
-            for (int t = 0; t < ticks; ++t)
-            {
-                const float p = (float) t / (float) (ticks - 1);
-                const float a = startAngle + p * (endAngle - startAngle);
-                const bool lit = p <= sliderPos + 0.001f;
-
-                g.setColour (lit ? accent : boxOutline.brighter (0.4f));
-                g.drawLine (juce::Line<float> (centre.getPointOnCircumference (radius * 0.80f, a),
-                                               centre.getPointOnCircumference (radius, a)),
-                            lit ? 2.5f : 1.5f);
-            }
-
-            // Pixel-style pointer and centre block.
-            g.setColour (accent);
-            g.drawLine (juce::Line<float> (centre, centre.getPointOnCircumference (radius * 0.6f, angle)), 3.0f);
-            g.fillRect (juce::Rectangle<float> (6.0f, 6.0f).withCentre (centre));
-        }
-
-        // On/off button: a square pad that lights up in the section colour when on.
-        void drawToggleButton (juce::Graphics& g, juce::ToggleButton& button,
-                               bool highlighted, bool /*down*/) override
-        {
-            const bool on = button.getToggleState();
-            const auto accent = button.findColour (juce::ToggleButton::tickColourId);
-            const auto b = button.getLocalBounds().toFloat().reduced (3.0f);
-
-            if (on)
-            {
-                g.setColour (accent.withAlpha (0.25f));
-                g.fillRect (b.expanded (2.0f));
-            }
-
-            g.setColour (on ? accent : backgroundColour);
-            g.fillRect (b);
-            g.setColour (on ? accent : boxOutline.brighter (highlighted ? 0.6f : 0.3f));
-            g.drawRect (b, 2.0f);
-
-            // Status lamp in the top-centre, then the word below it.
-            const auto lamp = juce::Rectangle<float> (8.0f, 8.0f).withCentre ({ b.getCentreX(), b.getY() + b.getHeight() * 0.3f });
-            g.setColour (on ? backgroundColour : boxOutline.brighter (0.4f));
-            g.fillRect (lamp);
-
-            g.setFont (mono (13.0f));
-            g.setColour (on ? backgroundColour : textColour.withAlpha (0.6f));
-            g.drawText (on ? "ON" : "OFF", b.withTrimmedTop (b.getHeight() * 0.45f),
-                        juce::Justification::centred, false);
-        }
-    };
-
-    // A square box with a double border and optional centred text. Also used as a background for controls.
-    class Box : public juce::Component
-    {
-    public:
-        Box (const juce::String& text, juce::Colour accent, float fontSize = 15.0f)
-            : boxText (text), accentColour (accent), textSize (fontSize)
-        {
-        }
-
-        void paint (juce::Graphics& g) override
-        {
-            auto b = getLocalBounds().toFloat().reduced (1.0f);
-            g.setColour (boxColour);
-            g.fillRect (b);
-            g.setColour (boxOutline);
-            g.drawRect (b, 1.0f);
-            g.setColour (accentColour.withAlpha (0.55f));
-            g.drawRect (b.reduced (4.0f), 1.0f);
-
-            if (boxText.isNotEmpty())
-            {
-                g.setColour (accentColour);
-                g.setFont (mono (textSize));
-                g.drawText (boxText, getLocalBounds(), juce::Justification::centred);
-            }
-        }
-
-    private:
-        juce::String boxText;
-        juce::Colour accentColour;
-        float textSize;
-    };
-
-    // The main title, with occasional glitch frames: colour split and sliced bands.
-    class GlitchTitle : public juce::Component, private juce::Timer
-    {
-    public:
-        explicit GlitchTitle (const juce::String& text) : titleText (text)
-        {
-            startTimerHz (18);
-        }
-
-        void paint (juce::Graphics& g) override
-        {
-            auto b = getLocalBounds().toFloat().reduced (1.0f);
-            g.setColour (boxColour);
-            g.fillRect (b);
-            g.setColour (boxOutline);
-            g.drawRect (b, 1.0f);
-            g.setColour (phosphorColour.withAlpha (0.55f));
-            g.drawRect (b.reduced (4.0f), 1.0f);
-
-            const auto area = getLocalBounds();
-            g.setFont (mono (28.0f));
-
-            // Base text.
-            g.setColour (phosphorColour);
-            g.drawText (titleText, area, juce::Justification::centred);
-
-            if (glitchFrames > 0)
-            {
-                // Colour split: red and cyan ghosts.
-                g.setColour (glitchColour.withAlpha (0.8f));
-                g.drawText (titleText, area.translated (-4, 0), juce::Justification::centred);
-                g.setColour (stereoColour.withAlpha (0.8f));
-                g.drawText (titleText, area.translated (4, 0), juce::Justification::centred);
-
-                // Sliced bands shifted sideways.
-                for (int k = 0; k < 3; ++k)
-                {
-                    const int bandY = random.nextInt (juce::jmax (1, area.getHeight()));
-                    const int bandH = 3 + random.nextInt (6);
-                    const int dx    = random.nextInt (juce::Range<int> (-16, 17));
-
-                    g.saveState();
-                    g.reduceClipRegion (juce::Rectangle<int> (area.getX(), area.getY() + bandY, area.getWidth(), bandH));
-                    g.setColour (textColour);
-                    g.drawText (titleText, area.translated (dx, 0), juce::Justification::centred);
-                    g.restoreState();
-                }
-            }
-        }
-
-    private:
-        void timerCallback() override
-        {
-            if (glitchFrames > 0)
-                --glitchFrames;
-            else if (random.nextFloat() < 0.07f)
-                glitchFrames = 2 + random.nextInt (4);
-
-            repaint();
-        }
-
-        juce::String titleText;
-        int glitchFrames = 0;
-        juce::Random random;
-    };
-
-    // Scanlines, a vignette and a faint flicker, drawn over everything. Ignores the mouse.
-    class ScanlineOverlay : public juce::Component, private juce::Timer
-    {
-    public:
-        ScanlineOverlay()
-        {
-            setInterceptsMouseClicks (false, false);
-            startTimerHz (12);
-        }
-
-        void paint (juce::Graphics& g) override
-        {
-            const auto b = getLocalBounds();
-
-            // Vignette: darker towards the corners.
-            juce::ColourGradient vignette (juce::Colours::transparentBlack, b.getCentre().toFloat(),
-                                           juce::Colours::black.withAlpha (0.55f), b.getBottomRight().toFloat(),
-                                           true);
-            g.setGradientFill (vignette);
-            g.fillRect (b);
-
-            // Scanlines, flickering slightly.
-            g.setColour (juce::Colours::black.withAlpha (flicker));
-            for (int y = 0; y < b.getHeight(); y += 3)
-                g.fillRect (0, y, b.getWidth(), 1);
-
-            // Occasional rolling bar, like a bad CRT refresh.
-            if (random.nextFloat() < 0.04f)
-            {
-                g.setColour (phosphorColour.withAlpha (0.05f));
-                g.fillRect (0, random.nextInt (juce::jmax (1, b.getHeight())), b.getWidth(), 8);
-            }
-        }
-
-    private:
-        void timerCallback() override
-        {
-            flicker = 0.10f + 0.07f * random.nextFloat();
-            repaint();
-        }
-
-        float flicker = 0.14f;
-        juce::Random random;
-    };
+    inline juce::Font mono (float size, bool bold = true) { return ancient::theme::mono (size, bold); }
 
     // One control: a parameter ID, a label, a colour and whether it's a toggle.
     struct KnobSpec
@@ -320,8 +98,7 @@ namespace ui
             auto b = getLocalBounds().toFloat().reduced (1.0f);
 
             // Background glows in the section colour as the value rises.
-            g.setColour (boxColour.interpolatedWith (accent, 0.04f + 0.30f * v));
-            g.fillRect (b);
+            ancient::theme::fillSurface (g, b, boxColour.interpolatedWith (accent, 0.04f + 0.30f * v));
             g.setColour (boxOutline.interpolatedWith (accent, 0.15f + 0.6f * v));
             g.drawRect (b, 1.0f);
 
@@ -436,8 +213,7 @@ namespace ui
         {
             // Dim background tinted with the section colour. The highlighted section is a little brighter.
             const auto b = getLocalBounds().toFloat().reduced (1.0f);
-            g.setColour (boxColour.interpolatedWith (sectionColour, highlighted ? 0.14f : 0.07f));
-            g.fillRect (b);
+            ancient::theme::fillSurface (g, b, boxColour.interpolatedWith (sectionColour, highlighted ? 0.14f : 0.07f));
             g.setColour (highlighted ? phosphorColour.withAlpha (0.7f) : boxOutline);
             g.drawRect (b, highlighted ? 2.0f : 1.0f);
         }

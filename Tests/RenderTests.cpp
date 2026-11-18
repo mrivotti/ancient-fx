@@ -1,6 +1,7 @@
 // Offline render tests for AncientFx. Renders audio through the processor without a host
 // and checks level, stability, stereo behaviour and loudness consistency.
 #include "../Source/PluginProcessor.h"
+#include "../Source/PluginEditor.h"
 #include <cstdio>
 
 namespace
@@ -487,9 +488,38 @@ namespace
     }
 }
 
-int main()
+// Draws the editor to a PNG, to check the layout without a host: --snapshot=file.png [--skin=N]
+int runSnapshot (const juce::File& file, int skin)
+{
+    ancient::theme::applySkin (skin);
+    DelayReverbProcessor proc;
+    std::unique_ptr<juce::AudioProcessorEditor> editor (proc.createEditor());
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+
+    const auto image = editor->createComponentSnapshot (editor->getLocalBounds());
+    file.deleteFile();
+    juce::PNGImageFormat png;
+    std::unique_ptr<juce::FileOutputStream> out (file.createOutputStream());
+    return out != nullptr && png.writeImageToStream (image, *out) ? 0 : 1;
+}
+
+int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
+
+    juce::String snapshot;
+    int skin = 0;
+    for (int i = 1; i < argc; ++i)
+    {
+        const juce::String arg (argv[i]);
+        if (arg.startsWith ("--snapshot="))
+            snapshot = arg.fromFirstOccurrenceOf ("=", false, false);
+        else if (arg.startsWith ("--skin="))
+            skin = arg.fromFirstOccurrenceOf ("=", false, false).getIntValue();
+    }
+    if (snapshot.isNotEmpty())
+        return runSnapshot (juce::File::getCurrentWorkingDirectory().getChildFile (snapshot), skin);
+
     testUnityAtZeroIntensity();
     testPingPong();
     testGrainLoudness();

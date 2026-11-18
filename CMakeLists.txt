@@ -41,7 +41,10 @@ target_sources(AncientFx PRIVATE
     Source/PitchShifter.h
     Source/PluginProcessor.h
     Source/PluginEditor.cpp
-    Source/PluginEditor.h)
+    Source/PluginEditor.h
+    Source/AncientUI.h
+    Source/Header.h
+    Source/Theme.h)
 
 target_compile_definitions(AncientFx PUBLIC
     JUCE_WEB_BROWSER=0
@@ -72,7 +75,7 @@ if (AF_TESTS)
     juce_add_console_app(AncientFxTests PRODUCT_NAME "AncientFxTests")
     target_sources(AncientFxTests PRIVATE Tests/RenderTests.cpp)
     target_compile_definitions(AncientFxTests PRIVATE
-        JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+        JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(AncientFxTests PRIVATE
         AncientFx
         juce::juce_audio_utils

@@ -2,10 +2,9 @@
 
 using namespace ui;
 
-DelayReverbEditor::DelayReverbEditor (DelayReverbProcessor& p)
-    : AudioProcessorEditor (&p),
-      titleBox ("ANCIENT FX"),
-      presetAttachment (p.apvts, "preset", presetCombo),
+DelayReverbPanel::DelayReverbPanel (DelayReverbProcessor& p)
+    : header ("ANCIENT FX"),
+      presetAttachment (p.apvts, "preset", header.presets),
       intensityPage (p.apvts,
                      "INTENSITY",
                      accentColour,
@@ -58,25 +57,15 @@ DelayReverbEditor::DelayReverbEditor (DelayReverbProcessor& p)
 
     // Preset names come straight from the processor's parameter.
     if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (p.apvts.getParameter ("preset")))
-        presetCombo.addItemList (choice->choices, 1);
+        header.presets.addItemList (choice->choices, 1);
 
     // The attachment ran before the items existed, so select the current preset now.
-    presetCombo.setSelectedItemIndex (juce::roundToInt (p.apvts.getRawParameterValue ("preset")->load()),
-                                      juce::dontSendNotification);
+    header.presets.setSelectedItemIndex (juce::roundToInt (p.apvts.getRawParameterValue ("preset")->load()),
+                                         juce::dontSendNotification);
 
-    presetCombo.setColour (juce::ComboBox::backgroundColourId, boxColour.brighter (0.05f));
-    presetCombo.setColour (juce::ComboBox::textColourId, textColour);
-    presetCombo.setColour (juce::ComboBox::outlineColourId, boxOutline.brighter (0.2f));
-    presetCombo.setColour (juce::ComboBox::arrowColourId, phosphorColour);
+    header.onSkinChosen = [this] (int index) { if (onSkinChosen) onSkinChosen (index); };
 
-    presetLabel.setText ("PRESET", juce::dontSendNotification);
-    presetLabel.setJustificationType (juce::Justification::centredRight);
-    presetLabel.setFont (mono (14.0f));
-    presetLabel.setColour (juce::Label::textColourId, phosphorColour);
-
-    addAndMakeVisible (titleBox);
-    addAndMakeVisible (presetLabel);
-    addAndMakeVisible (presetCombo);
+    addAndMakeVisible (header);
     addAndMakeVisible (intensityPage);
     addAndMakeVisible (mainPage);
     addAndMakeVisible (glitchPage);
@@ -84,36 +73,27 @@ DelayReverbEditor::DelayReverbEditor (DelayReverbProcessor& p)
     addAndMakeVisible (tempoPage);
     addAndMakeVisible (scanlines);
 
-    setSize (1240, 640);
+    setSize (designWidth, designHeight);
 }
 
-DelayReverbEditor::~DelayReverbEditor()
+DelayReverbPanel::~DelayReverbPanel()
 {
     setLookAndFeel (nullptr);
 }
 
-void DelayReverbEditor::paint (juce::Graphics& g)
+void DelayReverbPanel::paint (juce::Graphics& g)
 {
-    g.fillAll (backgroundColour);
+    ancient::theme::paintBackdrop (g, getLocalBounds().toFloat());
 }
 
-void DelayReverbEditor::resized()
+void DelayReverbPanel::resized()
 {
     const int margin = 16;
     const int gap = 12;
 
     auto area = getLocalBounds().reduced (margin);
 
-    // Top row: title on the left, preset dropdown on the right.
-    auto topRow = area.removeFromTop (50);
-    titleBox.setBounds (topRow.removeFromLeft (juce::jmin (420, topRow.getWidth() / 2)));
-    topRow.removeFromLeft (gap);
-
-    // "PRESET" label, then the dropdown, sitting directly on the background.
-    presetCombo.setBounds (topRow.removeFromRight (300).reduced (0, 9));
-    topRow.removeFromRight (10);
-    presetLabel.setBounds (topRow.removeFromRight (90));
-
+    header.setBounds (area.removeFromTop (ancient::theme::HeaderBar::height));
     area.removeFromTop (gap);
 
     // Five sections side by side, sized by weight: Main, Intensity, Glitch, Stereo, Tempo.
@@ -133,4 +113,35 @@ void DelayReverbEditor::resized()
     }
 
     scanlines.setBounds (getLocalBounds());
+}
+
+//==============================================================================
+DelayReverbEditor::DelayReverbEditor (DelayReverbProcessor& p)
+    : AudioProcessorEditor (&p), processor (p)
+{
+    buildPanel();
+    setSize (DelayReverbPanel::designWidth, DelayReverbPanel::designHeight);
+}
+
+void DelayReverbEditor::buildPanel()
+{
+    ancient::theme::ensureSkin();
+    panel = std::make_unique<DelayReverbPanel> (processor);
+    addAndMakeVisible (*panel);
+    panel->setBounds (getLocalBounds());
+    panel->onSkinChosen = [this] (int index)
+    {
+        ancient::theme::changeSkin (this, index, [] (DelayReverbEditor& e) { e.buildPanel(); });
+    };
+}
+
+void DelayReverbEditor::paint (juce::Graphics& g)
+{
+    g.fillAll (ancient::theme::background);
+}
+
+void DelayReverbEditor::resized()
+{
+    if (panel != nullptr)
+        panel->setBounds (getLocalBounds());
 }
