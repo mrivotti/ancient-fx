@@ -72,6 +72,45 @@ namespace ui
             g.drawLine (juce::Line<float> (centre, centre.getPointOnCircumference (radius * 0.6f, angle)), 3.0f);
             g.fillRect (juce::Rectangle<float> (6.0f, 6.0f).withCentre (centre));
         }
+
+        // On/off switch: a square-edged track with a sliding block, lit in the section colour when on.
+        void drawToggleButton (juce::Graphics& g, juce::ToggleButton& button,
+                               bool highlighted, bool /*down*/) override
+        {
+            const bool on = button.getToggleState();
+            const auto accent = button.findColour (juce::ToggleButton::tickColourId);
+            const auto b = button.getLocalBounds().toFloat().reduced (2.0f);
+
+            // Track: glows faintly when on.
+            g.setColour (on ? accent.withAlpha (0.18f) : backgroundColour);
+            g.fillRect (b);
+            g.setColour (on ? accent : boxOutline.brighter (highlighted ? 0.6f : 0.3f));
+            g.drawRect (b, 2.0f);
+
+            // Block slides between the left (off) and right (on) halves.
+            const float pad = 4.0f;
+            const float half = b.getWidth() * 0.5f;
+            auto block = juce::Rectangle<float> (b.getX() + (on ? half : 0.0f), b.getY(), half, b.getHeight())
+                             .reduced (pad);
+
+            if (on)
+            {
+                g.setColour (accent.withAlpha (0.25f));
+                g.fillRect (block.expanded (2.0f));
+            }
+
+            g.setColour (on ? accent : boxOutline.brighter (0.4f));
+            g.fillRect (block);
+
+            // Labels: the lit side is dark text on the block, the other side is dim text.
+            g.setFont (mono (12.0f));
+            auto offHalf = b.withWidth (half);
+            auto onHalf  = b.withTrimmedLeft (half);
+            g.setColour (on ? textColour.withAlpha (0.35f) : backgroundColour);
+            g.drawText ("OFF", offHalf, juce::Justification::centred, false);
+            g.setColour (on ? backgroundColour : textColour.withAlpha (0.35f));
+            g.drawText ("ON", onHalf, juce::Justification::centred, false);
+        }
     };
 
     // A square box with a double border and optional centred text. Also used as a background for controls.
@@ -247,7 +286,7 @@ namespace ui
 
             if (spec.isToggle)
             {
-                toggle = std::make_unique<juce::ToggleButton> ("ON");
+                toggle = std::make_unique<juce::ToggleButton>();
                 toggle->setColour (juce::ToggleButton::textColourId, textColour);
                 toggle->setColour (juce::ToggleButton::tickColourId, spec.colour);
                 buttonAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (apvts, spec.paramId, *toggle);
@@ -337,7 +376,7 @@ namespace ui
                 slider->setBounds (area);
 
             if (toggle != nullptr)
-                toggle->setBounds (area.withSizeKeepingCentre (110, 30));
+                toggle->setBounds (area.withSizeKeepingCentre (120, 36));
         }
 
     private:
