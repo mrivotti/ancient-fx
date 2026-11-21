@@ -5,8 +5,67 @@
 
 namespace ancient::theme
 {
-    // The top row every Ancient plugin shares: the title, the skin picker, previous and next preset buttons and the
-    // preset drop-down. The owner fills `presets`, and says what a skin change does with onSkinChosen.
+    // The content of the settings pop-up. It is its own window, so it carries its own copy of the skin's look.
+    class SettingsContent : public juce::Component
+    {
+    public:
+        explicit SettingsContent (std::function<void (int)> onSkin)
+        {
+            setLookAndFeel (&laf);
+            skinLabel.setText ("Skin", juce::dontSendNotification);
+            skinLabel.setColour (juce::Label::textColourId, text);
+            addAndMakeVisible (skinLabel);
+
+            for (int i = 0; i < numSkins; ++i)
+                skinBox.addItem (juce::String (skins[i].name), i + 1);
+            skinBox.setSelectedId (currentSkin + 1, juce::dontSendNotification);
+            skinBox.setColour (juce::ComboBox::backgroundColourId, box.brighter (0.05f));
+            skinBox.setColour (juce::ComboBox::textColourId, text);
+            skinBox.setColour (juce::ComboBox::outlineColourId, boxOutline.brighter (0.2f));
+            skinBox.setColour (juce::ComboBox::arrowColourId, phosphor);
+            skinBox.onChange = [this, onSkin = std::move (onSkin)]
+            {
+                const int index = skinBox.getSelectedId() - 1;
+                if (index < 0)
+                    return;
+                onSkin (index);   // the interface is rebuilt after this returns, so close the pop-up with it
+                if (auto* callout = findParentComponentOfClass<juce::CallOutBox>())
+                    callout->dismiss();
+            };
+            addAndMakeVisible (skinBox);
+            setSize (260, 52);
+        }
+
+        ~SettingsContent() override
+        {
+            if (auto* callout = findParentComponentOfClass<juce::CallOutBox>())
+                callout->setLookAndFeel (nullptr);   // the box borrowed our look, which goes away with us
+            setLookAndFeel (nullptr);
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            const auto b = getLocalBounds().toFloat().reduced (1.0f);
+            fillSurface (g, b, box.interpolatedWith (amber, 0.07f));
+            g.setColour (boxOutline);
+            outlineSurface (g, b, 1.0f);
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (10);
+            skinLabel.setBounds (r.removeFromLeft (60));
+            skinBox.setBounds (r);
+        }
+
+    private:
+        LookAndFeel laf;
+        juce::Label skinLabel;
+        juce::ComboBox skinBox;
+    };
+
+    // The top row every Ancient plugin shares: the title, previous and next preset buttons, the preset drop-down and
+    // a Settings button (which holds the skin picker). The owner fills `presets`, and says what a skin change does with onSkinChosen.
     class HeaderBar : public juce::Component
     {
     public:
@@ -14,16 +73,9 @@ namespace ancient::theme
 
         explicit HeaderBar (const juce::String& titleText) : title (titleText)
         {
-            for (int i = 0; i < numSkins; ++i)
-                skinBox.addItem (juce::String (skins[i].name), i + 1);
-            skinBox.setSelectedId (currentSkin + 1, juce::dontSendNotification);
-            skinBox.setTooltip ("Skin");
-            skinBox.onChange = [this]
-            {
-                const int index = skinBox.getSelectedId() - 1;
-                if (index >= 0 && onSkinChosen)
-                    onSkinChosen (index);
-            };
+            settingsButton.setWantsKeyboardFocus (false);
+            settingsButton.setTooltip ("Settings");
+            settingsButton.onClick = [this] { showSettings(); };
 
             for (auto* b : { &prevButton, &nextButton })
             {
@@ -38,7 +90,7 @@ namespace ancient::theme
             presets.setTooltip ("Preset");
 
             addAndMakeVisible (title);
-            addAndMakeVisible (skinBox);
+            addAndMakeVisible (settingsButton);
             addAndMakeVisible (presets);
         }
 
@@ -51,12 +103,27 @@ namespace ancient::theme
                                               juce::sendNotificationSync);
         }
 
+        // The pop-up with the settings; more rows can go in SettingsContent.
+        void showSettings()
+        {
+            auto content = std::make_unique<SettingsContent> (
+                [safe = juce::Component::SafePointer<HeaderBar> (this)] (int index)
+                {
+                    if (safe != nullptr && safe->onSkinChosen)
+                        safe->onSkinChosen (index);
+                });
+            auto* look = &content->getLookAndFeel();
+            auto& box = juce::CallOutBox::launchAsynchronously (std::move (content), settingsButton.getScreenBounds(), nullptr);
+            box.setLookAndFeel (look);
+        }
+
         void resized() override
         {
             auto area = getLocalBounds();
             title.setBounds (area.removeFromLeft (300));
             area.removeFromLeft (10);
-            skinBox.setBounds (area.removeFromLeft (150).reduced (0, 6));
+            settingsButton.setBounds (area.removeFromRight (110).reduced (2, 6));
+            area.removeFromRight (8);
             area.removeFromLeft (16);
             auto row = area.reduced (0, 6);
             prevButton.setBounds (row.removeFromLeft (34));   // both buttons stay put, so clicking next
@@ -71,7 +138,7 @@ namespace ancient::theme
 
     private:
         GlitchTitle title;
-        juce::ComboBox skinBox;
+        juce::TextButton settingsButton { "Settings" };
         juce::TextButton prevButton { "<" }, nextButton { ">" };
     };
 
