@@ -15,6 +15,7 @@ public:
     static constexpr int designWidth = 1240, designHeight = 640;
 
     std::function<void (int skin)> onSkinChosen;   // the skin picker was used
+    std::function<void (int size)> onFontSizeChosen;   // the font size was changed
 
     void paint (juce::Graphics&) override;
     void resized() override;
