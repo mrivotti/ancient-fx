@@ -64,6 +64,7 @@ DelayReverbPanel::DelayReverbPanel (DelayReverbProcessor& p)
                                          juce::dontSendNotification);
 
     header.onSkinChosen = [this] (int index) { if (onSkinChosen) onSkinChosen (index); };
+    header.onFontSizeChosen = [this] (int index) { if (onFontSizeChosen) onFontSizeChosen (index); };
 
     addAndMakeVisible (header);
     addAndMakeVisible (intensityPage);
@@ -132,6 +133,10 @@ void DelayReverbEditor::buildPanel()
     panel->onSkinChosen = [this] (int index)
     {
         ancient::theme::changeSkin (this, index, [] (DelayReverbEditor& e) { e.buildPanel(); });
+    };
+    panel->onFontSizeChosen = [this] (int index)
+    {
+        ancient::theme::changeFontSize (this, index, [] (DelayReverbEditor& e) { e.buildPanel(); });
     };
 }
 

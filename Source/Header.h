@@ -9,7 +9,7 @@ namespace ancient::theme
     class SettingsContent : public juce::Component
     {
     public:
-        explicit SettingsContent (std::function<void (int)> onSkin)
+        SettingsContent (std::function<void (int)> onSkin, std::function<void (int)> onFontSize)
         {
             setLookAndFeel (&laf);
             skinLabel.setText ("Skin", juce::dontSendNotification);
@@ -33,7 +33,29 @@ namespace ancient::theme
                     callout->dismiss();
             };
             addAndMakeVisible (skinBox);
-            setSize (260, 52);
+
+            fontLabel.setText ("Font", juce::dontSendNotification);
+            fontLabel.setColour (juce::Label::textColourId, text);
+            addAndMakeVisible (fontLabel);
+
+            for (int i = 0; i < numFontSizes; ++i)
+                fontBox.addItem (fontSizeNames[i], i + 1);
+            fontBox.setSelectedId (fontSizeIndex + 1, juce::dontSendNotification);
+            fontBox.setColour (juce::ComboBox::backgroundColourId, box.brighter (0.05f));
+            fontBox.setColour (juce::ComboBox::textColourId, text);
+            fontBox.setColour (juce::ComboBox::outlineColourId, boxOutline.brighter (0.2f));
+            fontBox.setColour (juce::ComboBox::arrowColourId, phosphor);
+            fontBox.onChange = [this, onFontSize = std::move (onFontSize)]
+            {
+                const int index = fontBox.getSelectedId() - 1;
+                if (index < 0)
+                    return;
+                onFontSize (index);
+                if (auto* callout = findParentComponentOfClass<juce::CallOutBox>())
+                    callout->dismiss();
+            };
+            addAndMakeVisible (fontBox);
+            setSize (260, 92);
         }
 
         ~SettingsContent() override
@@ -54,14 +76,18 @@ namespace ancient::theme
         void resized() override
         {
             auto r = getLocalBounds().reduced (10);
-            skinLabel.setBounds (r.removeFromLeft (60));
-            skinBox.setBounds (r);
+            auto skinRow = r.removeFromTop (32);
+            skinLabel.setBounds (skinRow.removeFromLeft (60));
+            skinBox.setBounds (skinRow);
+            r.removeFromTop (6);
+            fontLabel.setBounds (r.removeFromLeft (60));
+            fontBox.setBounds (r);
         }
 
     private:
         LookAndFeel laf;
-        juce::Label skinLabel;
-        juce::ComboBox skinBox;
+        juce::Label skinLabel, fontLabel;
+        juce::ComboBox skinBox, fontBox;
     };
 
     // The top row every Ancient plugin shares: the title, previous and next preset buttons, the preset drop-down and
@@ -111,9 +137,19 @@ namespace ancient::theme
                 {
                     if (safe != nullptr && safe->onSkinChosen)
                         safe->onSkinChosen (index);
+                },
+                [safe = juce::Component::SafePointer<HeaderBar> (this)] (int index)
+                {
+                    if (safe != nullptr && safe->onFontSizeChosen)
+                        safe->onFontSizeChosen (index);
                 });
+            // Inside the editor, so the pop-up stays within the plugin window instead of spilling over its edges.
+            auto* editor = findParentComponentOfClass<juce::AudioProcessorEditor>();
+            auto area = settingsButton.getScreenBounds();
+            if (editor != nullptr)
+                area = editor->getLocalArea (nullptr, area);
             auto* look = &content->getLookAndFeel();
-            auto& box = juce::CallOutBox::launchAsynchronously (std::move (content), settingsButton.getScreenBounds(), nullptr);
+            auto& box = juce::CallOutBox::launchAsynchronously (std::move (content), area, editor);
             box.setLookAndFeel (look);
         }
 
@@ -134,6 +170,7 @@ namespace ancient::theme
         }
 
         std::function<void (int skin)> onSkinChosen;
+        std::function<void (int size)> onFontSizeChosen;
         juce::ComboBox presets;
 
     private:
@@ -141,6 +178,20 @@ namespace ancient::theme
         juce::TextButton settingsButton { "Settings" };
         juce::TextButton prevButton { "<" }, nextButton { ">" };
     };
+
+    // A font size change rebuilds the interface the same way.
+    template <typename Editor, typename Rebuild>
+    void changeFontSize (Editor* editor, int index, Rebuild rebuild)
+    {
+        saveFontSizeChoice (index);
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<Editor> (editor), index, rebuild]
+        {
+            if (safe == nullptr)
+                return;
+            applyFontSize (index);
+            rebuild (*safe);
+        });
+    }
 
     // A skin change rebuilds the whole interface, because controls read their colours when they are built.
     // The picker is inside what is replaced, so the swap waits until its callback has returned.
