@@ -15,6 +15,18 @@ A creative delay, reverb and glitch effect plugin (VST3, AU, and standalone) bui
 
 Pick a preset from the dropdown at the top. Twenty-two presets are included: eleven bright, eleven dark. The last six are calm presets with slow echoes and soft, warm rooms.
 
+## License
+
+Copyright (C) 2026 Mario.
+
+Ancient FX is free software, licensed under the **GNU Affero General Public License, version 3** (AGPLv3). The full text is in [`LICENSE`](LICENSE).
+
+In short: you may use, study, change and share it, including commercially, as long as anything you distribute that is based on it is also released under the AGPLv3, with its complete source code available to the people who receive it. If you run a modified version as a network service, the same applies to the people who use that service.
+
+It is built with the [JUCE](https://juce.com) framework, which is itself dual-licensed under the AGPLv3 and a commercial licence. Ancient FX uses JUCE under the AGPLv3, which is why it is released under it. Other software that JUCE bundles has its own licences, which JUCE lists in its repository.
+
+VST is a registered trademark of Steinberg Media Technologies GmbH.
+
 ## Build (macOS)
 
 Requirements: CMake 3.22+, Xcode command line tools, network access on the first build (JUCE is fetched from GitHub).
