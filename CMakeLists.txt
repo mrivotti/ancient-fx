@@ -29,8 +29,10 @@ else()
 endif()
 
 juce_add_plugin(AncientFx
-    COMPANY_NAME             "FXVST"
-    PLUGIN_MANUFACTURER_CODE Fxvs
+    COMPANY_NAME             "Ancient Audio"
+    COMPANY_WEBSITE          "https://audio.ancientbug.com"
+    BUNDLE_ID                "com.ancientaudio.ancientfx"
+    PLUGIN_MANUFACTURER_CODE AnAu
     PLUGIN_CODE              Dlrv
     IS_SYNTH                 FALSE
     NEEDS_MIDI_INPUT         FALSE
