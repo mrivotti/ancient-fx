@@ -17,7 +17,7 @@ Pick a preset from the dropdown at the top. Twenty-two presets are included: ele
 
 ## License
 
-Copyright (C) 2026 Mario.
+Copyright (C) 2026 Ancient Bug.
 
 Ancient FX is free software, licensed under the **GNU Affero General Public License, version 3** (AGPLv3). The full text is in [`LICENSE`](LICENSE).
 
