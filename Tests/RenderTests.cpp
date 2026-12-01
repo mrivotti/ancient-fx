@@ -504,98 +504,22 @@ int runSnapshot (const juce::File& file, int skin)
     return out != nullptr && png.writeImageToStream (image, *out) ? 0 : 1;
 }
 
-// Renders the website's audio examples: a recording run through four presets, knobs at their defaults.
-// --render=in.wav --out=dir
-static int runExamples (const juce::File& input, const juce::File& folder)
-{
-    juce::AudioFormatManager formats;
-    formats.registerBasicFormats();
-    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (input));
-
-    if (reader == nullptr || folder.createDirectory().failed())
-    {
-        std::printf ("Cannot read %s or create the output folder\n", input.getFullPathName().toRawUTF8());
-        return 1;
-    }
-
-    const double sr = reader->sampleRate;
-    const int inputLength = (int) reader->lengthInSamples;
-    const int total = inputLength + (int) (4.0 * sr);   // room for the echoes to ring on
-    juce::AudioBuffer<float> source (2, total);
-    source.clear();
-    reader->read (&source, 0, inputLength, 0, true, true);
-
-    Audio in { { source.getReadPointer (0), source.getReadPointer (0) + total },
-               { source.getReadPointer (1), source.getReadPointer (1) + total } };
-
-    for (const juce::String name : { "Glass Ping", "Midnight Tape", "Neon Rain", "Dust Radio" })
-    {
-        int preset = 0;
-        while (preset < (int) DelayReverbProcessor::numPresets && name != DelayReverbProcessor::presets[(size_t) preset].name)
-            ++preset;
-
-        if (preset == (int) DelayReverbProcessor::numPresets)
-            return 1;
-
-        auto p = makeProcessor (sr, preset);
-        auto out = render (*p, in);
-
-        // The tail is cut off here, so fade out over the last 1.5 s.
-        const int fade = (int) (1.5 * sr);
-        for (int i = 0; i < fade; ++i)
-        {
-            const float gain = (float) (fade - 1 - i) / (float) fade;
-            out.l[(size_t) (total - fade + i)] *= gain;
-            out.r[(size_t) (total - fade + i)] *= gain;
-        }
-
-        const auto file = folder.getChildFile (name.toLowerCase().replaceCharacter (' ', '-') + ".wav");
-        file.deleteFile();
-        auto stream = file.createOutputStream();
-        juce::WavAudioFormat wav;
-        std::unique_ptr<juce::AudioFormatWriter> writer (
-            stream != nullptr ? wav.createWriterFor (stream.get(), sr, 2, 24, {}, 0) : nullptr);
-
-        if (writer != nullptr)
-            stream.release();   // the writer owns it now
-
-        const float* channels[] { out.l.data(), out.r.data() };
-
-        if (writer == nullptr || ! writer->writeFromFloatArrays (channels, 2, total))
-            return 1;
-
-        std::printf ("%s  peak %.3f\n", file.getFileName().toRawUTF8(), peak (out));
-    }
-
-    return 0;
-}
-
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
 
-    juce::String snapshot, recording, folder;
+    juce::String snapshot;
     int skin = 0;
     for (int i = 1; i < argc; ++i)
     {
         const juce::String arg (argv[i]);
         if (arg.startsWith ("--snapshot="))
             snapshot = arg.fromFirstOccurrenceOf ("=", false, false);
-        else if (arg.startsWith ("--render="))
-            recording = arg.fromFirstOccurrenceOf ("=", false, false);
-        else if (arg.startsWith ("--out="))
-            folder = arg.fromFirstOccurrenceOf ("=", false, false);
         else if (arg.startsWith ("--skin="))
             skin = arg.fromFirstOccurrenceOf ("=", false, false).getIntValue();
     }
     if (snapshot.isNotEmpty())
         return runSnapshot (juce::File::getCurrentWorkingDirectory().getChildFile (snapshot), skin);
-
-    if (recording.isNotEmpty())
-    {
-        const auto cwd = juce::File::getCurrentWorkingDirectory();
-        return runExamples (cwd.getChildFile (recording), cwd.getChildFile (folder.isNotEmpty() ? folder : "examples"));
-    }
 
     testUnityAtZeroIntensity();
     testPingPong();
