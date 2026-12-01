@@ -1,6 +1,6 @@
 # Ancient FX
 
-A JUCE (version 9) plugin in the Ancient family, sister to ancient-synth. See `README.md`.
+A JUCE (version 8.0.4) plugin in the Ancient family, sister to ancient-synth. See `README.md`.
 
 ## Build
 
@@ -34,7 +34,7 @@ User preferences (skin, font size) are small files in the user's application-dat
 
 - Push an annotated tag `vX.Y.Z`; the Release workflow builds macOS arm64, macOS Intel, Windows and Linux. The GitHub Release is published only when all four pass. MSVC (Windows) is the one that catches portability bugs, for example a generic lambda using a local `constexpr` needs it `static`.
 - Keep `VERSION` in `CMakeLists.txt` equal to the tag, and keep the three plugins on the same number.
-- Check the runs with `../ancient-audio-site/deploy/release-status.sh [--wait] [fx|glitch|synth]`.
+- Check the runs with `gh run list`.
 - Moving a published tag needs a force push: ask first.
 
 The longer working notes (JUCE gotchas, test habits, loudness workflow) are in `../ancient-synth/CLAUDE.md`.

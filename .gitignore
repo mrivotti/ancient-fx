@@ -9,3 +9,6 @@ cmake-build-*/
 .vscode/
 .idea/
 *.swp
+
+# Local Claude Code settings
+.claude/settings.json
