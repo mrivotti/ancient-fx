@@ -528,7 +528,7 @@ static int runExamples (const juce::File& input, const juce::File& folder)
     Audio in { { source.getReadPointer (0), source.getReadPointer (0) + total },
                { source.getReadPointer (1), source.getReadPointer (1) + total } };
 
-    for (const juce::String name : { "Angel Choir", "Starfall", "Velvet Cave", "Undertow" })
+    for (const juce::String name : { "Glass Ping", "Midnight Tape", "Neon Rain", "Dust Radio" })
     {
         int preset = 0;
         while (preset < (int) DelayReverbProcessor::numPresets && name != DelayReverbProcessor::presets[(size_t) preset].name)
