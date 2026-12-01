@@ -22,7 +22,7 @@ The VST3 lands in `build/AncientFx_artefacts/Release/VST3/`.
 
 ## Tests
 
-`Tests/RenderTests.cpp` (build target `AncientFxTests`) runs the checks. `--snapshot=file.png [--skin=N]` draws the editor offscreen: look at the PNG before committing a layout change.
+`Tests/RenderTests.cpp` (build target `AncientFxTests`) runs the checks. `--snapshot=file.png [--skin=N]` draws the editor offscreen: look at the PNG before committing a layout change. `--render=in.wav --out=dir` renders a recording through four presets for the website.
 
 ## Shared code (three repos)
 
