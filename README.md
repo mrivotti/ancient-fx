@@ -1,6 +1,12 @@
 # AncientFx
 
+**Ancient plugins:** [Ancient Synth](https://github.com/mrivotti/ancient-synth) · [Ancient FX](https://github.com/mrivotti/ancient-fx) · [Ancient Glitch](https://github.com/mrivotti/ancient-glitch)
+
+Improvements and new presets are more than welcome: open an issue or a pull request.
+
 A creative delay, reverb and glitch effect plugin (VST3, AU, and standalone) built with JUCE.
+
+![The Ancient FX window](docs/screenshot.png)
 
 ## Sections
 
